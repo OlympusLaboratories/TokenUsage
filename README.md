@@ -38,30 +38,50 @@ git push origin v1.2.0
 
 ### Create the signing key
 
-Do this one time. Every release must use the same key. If you lose the key, you must uninstall the app before you can install a newer version.
+Do this one time, on a Mac with `mise` and `gh`. Every release must use the same key. If you lose the key, you must uninstall the app before you can install a newer version.
 
-1. Create the key. Choose a password when the command asks for one.
+1. In your password manager, make a new item with the title `TokenUsage Android signing key`. Generate a password of 20 or more letters and numbers, and save the item.
 
-   ```sh
-   "$JAVA_HOME/bin/keytool" -genkeypair -keystore ~/tokenusage-upload.jks -alias tokenusage -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=TokenUsage"
-   ```
-
-2. Back up `~/tokenusage-upload.jks` and its password. Never commit them.
-
-3. Store the key in the GitHub secrets of this repository:
+2. Create the key. Paste the password when the command asks for it, then paste it again.
 
    ```sh
-   base64 -i ~/tokenusage-upload.jks | gh secret set ANDROID_UPLOAD_KEYSTORE
+   mise exec java@temurin-17.0.19+10 -- keytool -genkeypair -keystore ~/tokenusage-upload.jks -alias tokenusage -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=TokenUsage"
    ```
 
-4. Store the other three values. Each command asks for its value.
+3. Store the key in the GitHub secrets.
 
    ```sh
-   gh secret set ANDROID_KEYSTORE_PASSWORD
-   gh secret set ANDROID_KEY_PASSWORD
-   gh secret set ANDROID_KEY_ALIAS
+   base64 -i ~/tokenusage-upload.jks | gh secret set ANDROID_UPLOAD_KEYSTORE -R OlympusLaboratories/TokenUsage
    ```
 
-   Enter the same password for the first two, because this type of key file has only one password. The alias is `tokenusage`.
+4. Store the name of the key.
 
-5. Run `gh secret list`. It must show all four names.
+   ```sh
+   gh secret set ANDROID_KEY_ALIAS -R OlympusLaboratories/TokenUsage --body tokenusage
+   ```
+
+5. Store the password. Paste it when the command asks for it.
+
+   ```sh
+   gh secret set ANDROID_KEYSTORE_PASSWORD -R OlympusLaboratories/TokenUsage
+   ```
+
+6. Store the same password again under the second name. This type of key file has only one password.
+
+   ```sh
+   gh secret set ANDROID_KEY_PASSWORD -R OlympusLaboratories/TokenUsage
+   ```
+
+7. Show the key file in Finder.
+
+   ```sh
+   open -R ~/tokenusage-upload.jks
+   ```
+
+8. Attach the file to the password manager item from step 1. This is your backup.
+
+9. Open the [secrets page](https://github.com/OlympusLaboratories/TokenUsage/settings/secrets/actions). It must show these four names:
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS`
+   - `ANDROID_KEY_PASSWORD`
+   - `ANDROID_UPLOAD_KEYSTORE`
