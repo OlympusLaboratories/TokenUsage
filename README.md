@@ -34,7 +34,7 @@ git tag v1.2.0 origin/main
 git push origin v1.2.0
 ```
 
-[`release-android.yml`](.github/workflows/release-android.yml) then builds a signed APK and publishes it in a GitHub release. The tag must be `v` and three numbers, and the last two must be below 100. Make each version higher than the last one, because Android refuses to install a lower version over a higher one.
+[`release-android.yml`](.github/workflows/release-android.yml) then builds a signed APK and publishes it in a GitHub release. The tag must be `v` and three numbers. The first must be below 10000, and the last two must be below 100. Make each version higher than the last one, because Android refuses to install a lower version over a higher one.
 
 ### Create the signing key
 

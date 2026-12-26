@@ -3,8 +3,8 @@ plugins {
 }
 
 val appVersion = providers.gradleProperty("appVersion").getOrElse("0.1.0")
-val (major, minor, patch) = requireNotNull(Regex("""(\d+)\.(\d{1,2})\.(\d{1,2})""").matchEntire(appVersion)) {
-    "appVersion must look like 1.2.0, with minor and patch below 100, but it is $appVersion"
+val (major, minor, patch) = requireNotNull(Regex("""(\d{1,4})\.(\d{1,2})\.(\d{1,2})""").matchEntire(appVersion)) {
+    "appVersion must look like 1.2.0, with major below 10000 and minor and patch below 100, but it is $appVersion"
 }.destructured
 val keystorePath: String? = System.getenv("ANDROID_UPLOAD_KEYSTORE_PATH")
 
