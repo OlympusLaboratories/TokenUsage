@@ -51,7 +51,7 @@ private fun usage(json: JSONObject): Usage {
     )
 }
 
-private fun limit(json: JSONObject) = Limit(
+fun limit(json: JSONObject) = Limit(
     json.getInt("window_minutes"),
     Math.round(json.getDouble("percent").coerceIn(0.0, 100.0)).toInt(),
     json.time("resets_at"),
