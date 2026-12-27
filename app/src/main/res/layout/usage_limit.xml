@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingVertical="1dp"
+    android:theme="@android:style/Theme.DeviceDefault.DayNight">
+
+    <TextView
+        android:id="@+id/window"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minEms="3"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textSize="12sp" />
+
+    <ProgressBar
+        android:id="@+id/used"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="0dp"
+        android:layout_height="12dp"
+        android:layout_weight="1"
+        android:max="100"
+        android:saveEnabled="false"
+        android:scaleY="2" />
+
+    <TextView
+        android:id="@+id/percent"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFeatureSettings="tnum"
+        android:gravity="end"
+        android:minEms="3"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textSize="12sp" />
+
+    <Chronometer
+        android:id="@+id/time_left"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:countDown="true"
+        android:fontFeatureSettings="tnum"
+        android:gravity="end"
+        android:minEms="6"
+        android:textColor="?android:attr/textColorSecondary"
+        android:textSize="12sp" />
+</LinearLayout>

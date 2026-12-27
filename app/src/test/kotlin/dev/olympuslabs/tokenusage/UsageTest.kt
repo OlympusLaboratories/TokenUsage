@@ -1,0 +1,198 @@
+package dev.olympuslabs.tokenusage
+
+import java.io.File
+import org.json.JSONException
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private const val SECOND = 1000L
+private const val MINUTE = 60 * SECOND
+private const val HOUR = 60 * MINUTE
+private const val DAY = 24 * HOUR
+private const val NOW = 1_798_344_000L * SECOND
+
+class UsageTest {
+    private fun limit(windowMinutes: Int, percent: Double, resetsAt: Long? = null) =
+        """{"window_minutes": $windowMinutes, "percent": $percent, "resets_at": ${resetsAt?.div(SECOND)}}"""
+
+    private fun reading(vararg limits: String, readAt: Long = NOW) =
+        """{"read_at": ${readAt / SECOND}, "limits": [${limits.joinToString()}]}"""
+
+    private fun failed(kind: String, nextTryAt: Long) =
+        """{"failure": {"kind": "$kind", "reason": "No answer"}, "next_try_at": ${nextTryAt / SECOND}}"""
+
+    private fun usage(resetsAt: Long? = null, readAt: Long? = null, failure: Failure? = null, nextTryAt: Long? = null) =
+        Usage(readAt, listOf(Limit(300, 50, resetsAt)), failure, nextTryAt)
+
+    @Test
+    fun barsMatchTheMessage() {
+        val message = """{
+            "claude": ${reading(limit(10080, 31.4, NOW + DAY), limit(300, 42.5, NOW + HOUR))},
+            "codex": ${reading(limit(10080, 7.0))}
+        }"""
+        val usages = parse(message)
+        assertEquals(listOf(Limit(300, 43, NOW + HOUR), Limit(10080, 31, NOW + DAY)), usages.getValue("claude").limits)
+        assertEquals(listOf(Limit(10080, 7, null)), usages.getValue("codex").limits)
+        assertEquals(NOW, usages.getValue("claude").readAt)
+        assertNull(usages.getValue("claude").failure)
+    }
+
+    @Test
+    fun aPercentStaysBetween0And100() {
+        val limits = parse("""{"codex": ${reading(limit(300, -1.0), limit(10080, 104.2))}}""").getValue("codex").limits
+        assertEquals(listOf(0, 100), limits.map { it.percent })
+    }
+
+    @Test
+    fun unknownProvidersFieldsAndWindowsAreIgnored() {
+        val message = """{"other": 1, "claude": {"read_at": 1, "new": {}, "limits": [${limit(60, 5.0)}, ${limit(300, 6.0)}]}}"""
+        assertEquals(mapOf("claude" to Usage(SECOND, listOf(Limit(300, 6, null)), null, null)), parse(message))
+    }
+
+    @Test
+    fun aMissingLimitLosesItsBarAndGetsItBack() {
+        val both = """{"codex": ${reading(limit(300, 5.0), limit(10080, 7.0))}}"""
+        val one = """{"codex": ${reading(limit(10080, 8.0))}}"""
+        val without = merge(both, one)
+        assertEquals(listOf(10080), parse(without).getValue("codex").limits.map { it.windowMinutes })
+        assertEquals(listOf(300, 10080), parse(merge(without, both)).getValue("codex").limits.map { it.windowMinutes })
+    }
+
+    @Test
+    fun aFailureWithoutNumbersKeepsTheLastOnes() {
+        val good = """{"claude": ${reading(limit(300, 42.0, NOW + HOUR), readAt = NOW - MINUTE)}}"""
+        val failure = """{"claude": ${failed("rate_limited", NOW + 5 * MINUTE)}}"""
+        val usage = parse(merge(good, failure)).getValue("claude")
+        assertEquals(NOW - MINUTE, usage.readAt)
+        assertEquals(listOf(Limit(300, 42, NOW + HOUR)), usage.limits)
+        assertEquals(Failure("rate_limited", "No answer"), usage.failure)
+        assertEquals(NOW + 5 * MINUTE, usage.nextTryAt)
+    }
+
+    @Test
+    fun aGoodReadingEndsAFailure() {
+        val failure = """{"claude": ${failed("login", NOW)}}"""
+        val usage = parse(merge(failure, """{"claude": ${reading(limit(300, 1.0))}}""")).getValue("claude")
+        assertNull(usage.failure)
+        assertNull(usage.nextTryAt)
+    }
+
+    @Test
+    fun aFailureWithNoNumbersAnywhereHasNoBars() {
+        val usage = parse(merge(null, """{"codex": ${failed("login", NOW)}}""")).getValue("codex")
+        assertNull(usage.readAt)
+        assertTrue(usage.limits.isEmpty())
+        assertEquals("login", usage.failure?.kind)
+    }
+
+    @Test
+    fun numbersWithoutATimeAreNotShown() {
+        val message = """{"claude": {"limits": [${limit(300, 42.0)}]}}"""
+        assertTrue(parse(message).getValue("claude").limits.isEmpty())
+    }
+
+    @Test
+    fun aFailedProviderDoesNotStopTheOther() {
+        val before = """{"claude": ${reading(limit(300, 1.0))}, "codex": ${reading(limit(300, 2.0))}}"""
+        val after = """{"claude": ${failed("unavailable", NOW)}, "codex": ${reading(limit(300, 3.0))}}"""
+        val usages = parse(merge(before, after))
+        assertEquals(1, usages.getValue("claude").limits.single().percent)
+        assertEquals(3, usages.getValue("codex").limits.single().percent)
+    }
+
+    @Test
+    fun aProviderThatIsNotInTheMessageStays() {
+        val before = """{"claude": ${reading(limit(300, 1.0))}, "codex": ${reading(limit(300, 2.0))}}"""
+        val usages = parse(merge(before, """{"codex": ${reading(limit(300, 3.0))}}"""))
+        assertEquals(listOf(1, 3), usages.values.map { it.limits.single().percent })
+    }
+
+    @Test
+    fun aMessageThatCannotBeReadIsRefused() {
+        val unreadable = listOf(
+            "",
+            "[]",
+            """{"claude": 1}""",
+            """{"claude": {"read_at": 1}}""",
+            """{"claude": {"read_at": "soon", "limits": []}}""",
+            """{"claude": {"read_at": 1, "limits": [{"window_minutes": 300}]}}""",
+        )
+        for (message in unreadable) {
+            assertThrows(message, JSONException::class.java) { merge(null, message) }
+        }
+    }
+
+    @Test
+    fun aReadingIsOldAfter12Minutes() {
+        assertFalse(isOld(NOW - 12 * MINUTE, NOW))
+        assertTrue(isOld(NOW - 12 * MINUTE - 1, NOW))
+    }
+
+    @Test
+    fun theAgeSplitsOffDays() {
+        assertEquals(Timer(0, NOW - 23 * HOUR), age(NOW - 23 * HOUR, NOW))
+        assertEquals(Timer(1, NOW - HOUR), age(NOW - 25 * HOUR, NOW))
+        assertEquals("%s", Timer(0, NOW).format)
+        assertEquals("1d %s", Timer(1, NOW).format)
+    }
+
+    @Test
+    fun aReadingFromTheFutureHasNoNegativeAge() {
+        assertEquals(Timer(0, NOW), age(NOW + HOUR, NOW))
+    }
+
+    @Test
+    fun theTimeLeftSplitsOffDays() {
+        assertEquals(Timer(6, NOW + 19 * HOUR), countdown(NOW + 6 * DAY + 19 * HOUR, NOW))
+        assertEquals(Timer(0, NOW + DAY), countdown(NOW + DAY, NOW))
+        assertEquals(Timer(0, NOW + 1), countdown(NOW + 1, NOW))
+    }
+
+    @Test
+    fun aPassedTimeHasNoTimeLeft() {
+        assertNull(countdown(NOW, NOW))
+        assertNull(countdown(NOW - DAY, NOW))
+    }
+
+    @Test
+    fun theNextChangeIsTheEarliestOne() {
+        val failure = Failure("login", "No answer")
+        assertEquals(NOW + HOUR, nextChangeAt(listOf(usage(NOW + HOUR), usage(NOW + 2 * HOUR)), NOW))
+        assertEquals(NOW + 12 * MINUTE + 1, nextChangeAt(listOf(usage(NOW + HOUR, readAt = NOW)), NOW))
+        assertEquals(NOW + MINUTE, nextChangeAt(listOf(usage(NOW + HOUR, failure = failure, nextTryAt = NOW + MINUTE)), NOW))
+        assertEquals(NOW + HOUR, nextChangeAt(listOf(usage(NOW + 3 * DAY + HOUR)), NOW))
+        assertEquals(NOW + 23 * HOUR, nextChangeAt(listOf(usage(readAt = NOW - 2 * DAY - HOUR)), NOW))
+    }
+
+    @Test
+    fun theNextTryOfAHealthyProviderChangesNothing() {
+        assertNull(nextChangeAt(listOf(usage(nextTryAt = NOW + MINUTE)), NOW))
+    }
+
+    @Test
+    fun everyChangeIsVisibleWhenItsTimeComes() {
+        val old = nextChangeAt(listOf(usage(readAt = NOW)), NOW)!!
+        assertFalse(isOld(NOW, old - 1))
+        assertTrue(isOld(NOW, old))
+        val dayEnds = nextChangeAt(listOf(usage(NOW + DAY + HOUR)), NOW)!!
+        assertEquals(1L, countdown(NOW + DAY + HOUR, dayEnds - 1)?.days)
+        assertEquals(0L, countdown(NOW + DAY + HOUR, dayEnds)?.days)
+    }
+
+    @Test
+    fun theExamplesInTheFormatPageCanBeRead() {
+        val page = File("../docs/push-message.md").readText()
+        val examples = Regex("```json\n(.*?)```", RegexOption.DOT_MATCHES_ALL).findAll(page).map { it.groupValues[1] }.toList()
+        val messages = examples.filter { example -> PROVIDERS.keys.any(JSONObject(example)::has) }
+        assertEquals(5, messages.size)
+        for (message in messages) {
+            assertTrue(parse(merge(null, message)).values.all { it.limits.isNotEmpty() || it.failure != null })
+            assertTrue(JSONObject(message).toString().toByteArray().size <= 4096)
+        }
+    }
+}

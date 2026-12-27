@@ -36,7 +36,48 @@ If the ID changes later, the app shows the notification **The push ID changed**.
 
 The push ID is a Firebase installation ID. To send to it, use the `fid` field of the message.
 
+### Add the widget
+
+1. On the phone, touch and hold an empty place on the home screen, then tap **Widgets**.
+2. Find **TokenUsage** and drag the widget to the home screen. To make it larger later, touch and hold it, then drag its edge.
+
+The widget shows **No reading yet** until the first message arrives. After that, it shows the limits that each provider returned, with the percent used and the time left until the reset. On the right of each name is the age of the reading.
+
+| The widget shows | Meaning |
+|---|---|
+| **Old**, before the age | The reading is more than 12 minutes old |
+| **Rate limited** or another reason, below the name | The last check failed. The numbers are from the last good reading. |
+| **Next try in** | The time until the backend checks this provider again |
+| **Reset passed** | The limit was reset after this reading, so the percent is out of date |
+
+[`docs/push-message.md`](docs/push-message.md) defines the message that fills the widget.
+
+### Send test readings
+
+[`send_test_messages.py`](tools/send_test_messages.py) sends six test messages and tells you what the widget must show after each one. You need Python 3.9 or later, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and an account that can send messages in the Firebase project.
+
+1. Add the widget to the home screen, and keep the home screen open.
+2. On the computer, sign in.
+
+   ```sh
+   gcloud auth login
+   ```
+
+3. In the folder of this repository, start the script.
+
+   ```sh
+   python3 tools/send_test_messages.py
+   ```
+
+4. Paste the project ID. It is in the [Firebase console](https://console.firebase.google.com/), under **Project settings**.
+5. Paste the push ID from the app.
+6. Press Enter to send a message, and compare the widget with the text in the terminal. Do this for each of the six messages.
+
+The test numbers stay on the widget until the next real reading arrives.
+
 ### Send a test message
+
+This message is a notification. It does not fill the widget.
 
 1. Copy the push ID from the app, then go to the home screen of the phone. A test message does not show while the app is open.
 2. In the [Firebase console](https://console.firebase.google.com/), open **Messaging** and make a new notification campaign.

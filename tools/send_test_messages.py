@@ -1,0 +1,126 @@
+import json
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+MINUTE = 60
+HOUR = 60 * MINUTE
+DAY = 24 * HOUR
+
+
+def reading(five_hour, seven_day, minutes_ago=0, five_hour_reset=2 * HOUR + 31 * MINUTE):
+    now = int(time.time())
+    limits = [
+        {"window_minutes": 300, "percent": five_hour, "resets_at": now + five_hour_reset},
+        {"window_minutes": 10080, "percent": seven_day, "resets_at": now + 6 * DAY + 19 * HOUR},
+    ]
+    return {
+        "read_at": now - minutes_ago * MINUTE,
+        "limits": [limit for limit in limits if limit["percent"] is not None],
+    }
+
+
+def failure(kind, reason):
+    return {
+        "failure": {"kind": kind, "reason": reason},
+        "next_try_at": int(time.time()) + 4 * MINUTE,
+    }
+
+
+CASES = (
+    (
+        "Both providers work",
+        lambda: {"claude": reading(42, 31), "codex": reading(8, 63)},
+        "Claude: 5-hour 42% and 7-day 31%. Codex: 5-hour 8% and 7-day 63%.\n"
+        "The age of each provider counts up from 00:00.\n"
+        "The time left counts down from 2:31:00 for 5-hour and from 6d 19:00:00 for 7-day.",
+    ),
+    (
+        "Codex has no 5-hour limit",
+        lambda: {"claude": reading(42, 31), "codex": reading(None, 63)},
+        "Codex has only the 7-day bar. Claude still has two bars.",
+    ),
+    (
+        "The Codex 5-hour limit is back",
+        lambda: {"claude": reading(42, 31), "codex": reading(9, 63)},
+        "Four bars again. Codex 5-hour shows 9%.",
+    ),
+    (
+        "Claude is rate limited",
+        lambda: {
+            "claude": reading(42, 31, minutes_ago=5) | failure("rate_limited", "Too many reads"),
+            "codex": reading(10, 64),
+        },
+        "Claude keeps 42% and 31%, with an age of about 05:00.\n"
+        "Below its name are the words Rate limited, and Next try in, counting down from 04:00.\n"
+        "Codex shows the new numbers 10% and 64%.",
+    ),
+    (
+        "The Codex read failed, and the message has no numbers for it",
+        lambda: {
+            "claude": reading(43, 32),
+            "codex": failure("login", "Codex refused the login"),
+        },
+        "Codex keeps 10% and 64%. Its age goes on, and below its name is Codex refused the login.\n"
+        "Claude shows 43% and 32%, and Rate limited is gone.",
+    ),
+    (
+        "Old readings, in airplane mode",
+        lambda: {
+            "claude": reading(95, 33, minutes_ago=11, five_hour_reset=2 * MINUTE),
+            "codex": reading(11, 65, minutes_ago=11),
+        },
+        "Claude 5-hour shows 95%, with less than 02:00 left. Now turn on airplane mode.\n"
+        "After about 1 minute, both ages start with the word Old and change colour.\n"
+        "After about 2 minutes, Claude 5-hour shows Reset passed. The other times go on.\n"
+        "Then turn off airplane mode.",
+    ),
+)
+
+
+def access_token():
+    command = ["gcloud", "auth", "print-access-token"]
+    try:
+        return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    except FileNotFoundError:
+        raise SystemExit("Install the Google Cloud CLI first.") from None
+    except subprocess.CalledProcessError:
+        raise SystemExit("Run this command first: gcloud auth login") from None
+
+
+def send(project, push_id, token, usage):
+    message = {
+        "fid": push_id,
+        "data": {"usage": json.dumps(usage)},
+        "android": {"priority": "normal", "collapse_key": "usage"},
+    }
+    request = urllib.request.Request(
+        f"https://fcm.googleapis.com/v1/projects/{project}/messages:send",
+        data=json.dumps({"message": message}).encode(),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "x-goog-user-project": project,
+        },
+    )
+    try:
+        urllib.request.urlopen(request, timeout=20).close()
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"Google refused the message:\n{error.read().decode()}") from None
+    except OSError as error:
+        raise SystemExit(f"Google did not answer: {error}") from None
+
+
+def main():
+    token = access_token()
+    project = input("Firebase project ID: ").strip()
+    push_id = input("Push ID from the app: ").strip()
+    for number, (title, usage, expected) in enumerate(CASES, 1):
+        input(f"\n{number} of {len(CASES)}: {title}. Press Enter to send.")
+        send(project, push_id, token, usage())
+        print(f"Sent. The widget must show this:\n{expected}")
+
+
+if __name__ == "__main__":
+    main()

@@ -7,4 +7,11 @@
     <string name="push_id_channel">Push ID changes</string>
     <string name="push_id_changed">The push ID changed</string>
     <string name="push_id_store_again">Copy the new push ID and store it for the backend.</string>
+    <string name="widget_description">Claude and Codex usage limits</string>
+    <string name="no_reading">No reading yet</string>
+    <string name="age">%s ago</string>
+    <string name="old_age">Old · %s ago</string>
+    <string name="rate_limited">Rate limited</string>
+    <string name="next_try">Next try in %s</string>
+    <string name="reset_passed">Reset passed</string>
 </resources>
