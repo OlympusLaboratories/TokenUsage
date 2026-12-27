@@ -49,7 +49,8 @@ Sign in inside the container. Never copy a login file from another machine.
 ## Run the service
 
 The service reads both usages about every 5 minutes. After each round it sends one
-[message](../docs/push-message.md) with both providers to the phone.
+[message](../docs/push-message.md) with both providers to the phone, and
+[one alert](#when-the-service-sends-an-alert) for each limit that reached 90%.
 
 1. Make the folder `~/tokenusage-secrets`, outside this repository. Put four files in it that user 1000 can
    read:
@@ -105,14 +106,28 @@ restart. It does not start when a variable is missing.
 - **After a `login` failure**, the provider waits 5 minutes. The number of earlier failures stays the same.
 - **When only the credits fail**, the read is a good read. A `Retry-After` for the credits is not used.
 - **While a provider waits**, every message still has its last numbers, the reason and the next try.
-- **When Google refuses a message**, the log shows `Message not sent` with the reason. The service does not
-  send that message again. The next round sends newer numbers, unless Google
-  [rejected the push ID](#when-something-is-broken).
+- **When Google refuses the message with both providers**, the log shows `Message not sent` with the reason.
+  The service does not send that message again. The next round sends newer numbers,
+  unless Google [rejected the push ID](#when-something-is-broken).
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
 
-`checks.json` in `STATE_DIR` holds the time of the last request, the number of failures and the last numbers
-of each provider. When the service cannot write this file, it stops before it reads.
+`checks.json` in `STATE_DIR` holds the time of the last request, the number of failures, the last numbers
+and the last alert of each limit, for each provider. When the service cannot write this file, it stops
+before it reads.
+
+### When the service sends an alert
+
+The service sends an alert after a good read that shows a limit at 90% or more, also on the first run. The
+old numbers of a failed read and credits never cause an alert.
+
+- **Each window gets one alert**, also after a restart or at 100%. The service remembers the reset time of
+  the alert. It sends the next one only when the reset time is more than 10 minutes later, because a reset
+  time can shift between reads.
+- **When the provider gives no reset time**, the alert counts for one full window, 5 hours or 7 days.
+- **When Google refuses an alert**, the log shows `not sent` with the limit and the reason. The service tries
+  again after the next good read. If Google accepted the alert but its answer was lost, the phone gets the
+  alert twice.
 
 ### When something is broken
 
