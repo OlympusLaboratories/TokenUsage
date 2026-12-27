@@ -69,7 +69,7 @@ The raw response also contains `accountId`, so a reader must not log it.
 |---|---|
 | `provider` | `claude` or `codex` |
 | `read_at` | The time of the reading, in UTC |
-| `limits` | One entry for each limit that the provider returned: `window_minutes`, `percent` as the provider sent it, and `resets_at`, which is empty when the provider gives no reset time. A 5-hour limit is 300 minutes and a 7-day limit is 10080. |
+| `limits` | The 5-hour and 7-day limits only, each when the provider returned it. Limits for a single model are left out. An entry has `window_minutes` (300 or 10080), `percent` as the provider sent it, and `resets_at`, which is empty when the provider gives no reset time. |
 | `credits` | Empty when credits are not in use. For Claude, that means that extra usage is off. |
 | `credits.spent`, `credits.cap` | The amount spent, and the spending cap if there is one |
 | `credits.left`, `credits.total` | The balance, and the total that it came from. `total` is empty when it is not known. |

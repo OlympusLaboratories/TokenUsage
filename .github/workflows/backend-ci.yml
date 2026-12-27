@@ -2,7 +2,7 @@ name: Backend CI
 
 on:
   pull_request:
-    paths: ['backend/**']
+    paths: ['backend/**', .github/workflows/backend-ci.yml]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

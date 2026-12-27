@@ -66,7 +66,7 @@ def http_failure(error, login):
         return "login", "Claude refused the login"
     if error.code == 429:
         seconds = error.headers.get("Retry-After", "")
-        wait = int(seconds) if seconds.isdecimal() else None
+        wait = int(seconds) if seconds.isdecimal() and len(seconds) < 10 else None
         return "rate_limited", "Claude limits how often usage can be read", wait
     return "unavailable", f"Claude answered HTTP {error.code}"
 
@@ -78,13 +78,17 @@ def parsed(parse, body):
         raise ReadError("unavailable", "Claude sent an answer that cannot be read") from None
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
 def ask(path, login, parse):
-    request = urllib.request.Request(
-        f"{API}/{path}", headers={"anthropic-beta": "oauth-2025-04-20"}
-    )
-    request.add_unredirected_header("Authorization", f"Bearer {login.token}")
+    headers = {"Authorization": f"Bearer {login.token}", "anthropic-beta": "oauth-2025-04-20"}
+    request = urllib.request.Request(f"{API}/{path}", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=ANSWER_SECONDS) as answer:
+        opener = urllib.request.build_opener(NoRedirect)
+        with opener.open(request, timeout=ANSWER_SECONDS) as answer:
             body = answer.read()
     except urllib.error.HTTPError as error:
         raise ReadError(*http_failure(error, login)) from None
@@ -127,7 +131,7 @@ def parse_organization(body):
 
 def parse_balance(body):
     left, currency = body["amount"], body["currency"]
-    exponent = body["balance"]["credits"]["exponent"]
+    exponent = (body["balance"]["credits"] or body["balance"]["money"])["exponent"]
     granted = [
         tranche["granted_amount_minor_units"]
         for tranche in body["tranches"]

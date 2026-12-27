@@ -155,6 +155,12 @@ def test_an_unreadable_amount_spent_keeps_the_limits(service):
     )
 
 
+def test_a_money_balance_gives_the_amount_left(service):
+    balance = {"money": {"amount_minor": 3494, "exponent": 2}, "credits": None}
+    service.answers[BALANCE] = (200, {**PREPAID, "balance": balance})
+    assert claude.read().credits.left == Amount(Decimal("34.94"), "USD")
+
+
 @pytest.mark.parametrize("path", ["/profile", BALANCE])
 @pytest.mark.parametrize(
     ("answer", "failure"),
@@ -186,6 +192,11 @@ def test_an_unreadable_balance_keeps_the_limits_and_the_amount_spent(
             Failure("rate_limited", "Claude limits how often usage can be read", 900),
         ),
         ((429, {}), None, Failure("rate_limited", "Claude limits how often usage can be read")),
+        (
+            (429, {}),
+            "9" * 4301,
+            Failure("rate_limited", "Claude limits how often usage can be read"),
+        ),
         ((503, {}), None, Failure("unavailable", "Claude answered HTTP 503")),
         (
             (200, b"<html>"),
@@ -219,11 +230,11 @@ def test_no_answer_is_a_failure(service, monkeypatch):
     assert claude.read().failure == Failure("unavailable", "Claude did not answer")
 
 
-def test_a_redirect_does_not_get_the_token(service):
+def test_a_redirect_is_a_failure_and_is_not_followed(service):
     service.answers |= {"/usage": (302, {}), "/elsewhere": (200, USAGE)}
     service.headers = {"Location": "/elsewhere"}
-    assert claude.read().failure == Failure("login", "Claude refused the login")
-    assert service.calls["/elsewhere"] == 1
+    assert claude.read().failure == Failure("unavailable", "Claude answered HTTP 302")
+    assert service.calls == {"/usage": 1}
 
 
 def test_no_login_is_a_failure(service):
