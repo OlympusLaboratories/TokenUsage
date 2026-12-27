@@ -9,8 +9,6 @@ There are two kinds of message, and each has its own key in the `data` of the pu
 | `usage` | The newest reading of both providers | After every check, also while a provider fails |
 | `alert` | One limit that reached 90% | Once for each window |
 
-The app does not show `alert` yet. It ignores the message.
-
 The value of each key is a string that holds one JSON object.
 
 ## Send a message
@@ -30,7 +28,7 @@ Use the [HTTP v1 API](https://firebase.google.com/docs/reference/fcm/rest/v1/pro
 - **`fid`** is the push ID that the app shows. The older field `token` is deprecated.
 - **Never add `notification`.** With it, Android shows the message itself while the app is closed, and the widget gets nothing.
 - **`usage`** has normal priority and the collapse key `usage`, so a new reading replaces an undelivered one.
-- **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message.
+- **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message. Set its `ttl` to the time until `resets_at`, such as `"7200s"`, so a phone that was off until after the reset does not show it. Without `resets_at`, set it to the length of the window, `window_minutes`, in seconds.
 - **The limit is 4,096 bytes** for all of `data`. A healthy message with a full 7-day graph is about 2,600 bytes, and one with every field is about 3,000.
 
 ## Rules for every value
@@ -201,7 +199,11 @@ The points of the graph for the 7-day limit. The first point is at `start`, and 
 {"provider": "claude", "window_minutes": 300, "percent": 90.0, "resets_at": 1798353000}
 ```
 
-`provider` is `claude` or `codex`. The other fields are the same as in a limit. The app has no rule against repeats, so send each alert once.
+`provider` is `claude` or `codex`. The other fields are the same as in a limit.
+
+The app shows one notification for each message, also while it is closed. The example gives **Claude 5-hour limit: 90% used** and, below it, **Resets Sun 06:30** on a phone in UTC. The time follows the time zone and the clock style of the phone. Without `resets_at`, the notification has no second line.
+
+The app has no rule against repeats, so send each alert once. A new alert replaces an older one for the same limit that is still on the phone.
 
 ## Build a message from a reading
 
@@ -214,7 +216,7 @@ The points of the graph for the 7-day limit. The first point is at `start`, and 
 ## What the app does with a message
 
 - It saves the newest entry of each provider, and shows it until a newer one comes.
-- It ignores a message that Google received before the last one it saved, because messages can arrive out of order.
+- It ignores a `usage` message that Google received before the last one it saved, because messages can arrive out of order.
 - It ignores a message that it cannot read, and keeps what it has.
 - It ignores a provider and a field that it does not know.
 
