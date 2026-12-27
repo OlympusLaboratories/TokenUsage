@@ -1,6 +1,6 @@
 # Backend image
 
-An arm64 image with the official `claude` and `codex` programs and the Claude usage reader. Each
+An arm64 image with the official `claude` and `codex` programs and a usage reader for each. Each
 program keeps its login on the `/logins` volume, never in the image.
 
 ## Build and start
@@ -51,15 +51,11 @@ docker exec tokenusage-logins python -m tokenusage.claude
 Codex:
 
 ```sh
-(cat <<'EOF'; sleep 10) | docker exec -i tokenusage-logins codex app-server --disable plugins 2>/dev/null | \
-  grep -oE '"(error|primary|secondary)":(null|\{[^}]*\})' | sort -u
-{"id":1,"method":"initialize","params":{"clientInfo":{"name":"tokenusage","title":null,"version":"1"},"capabilities":null}}
-{"method":"initialized"}
-{"id":2,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}
-EOF
+docker exec tokenusage-logins python -m tokenusage.codex
 ```
 
-The raw response also contains `accountId`, so a reader must not log it.
+A Codex read takes about 5 seconds, because Codex needs that long to stop. If Codex hangs, the read can
+take 2 minutes.
 
 ## What a reading contains
 
@@ -70,10 +66,11 @@ The raw response also contains `accountId`, so a reader must not log it.
 | `provider` | `claude` or `codex` |
 | `read_at` | The time of the reading, in UTC |
 | `limits` | The 5-hour and 7-day limits only, each when the provider returned it. Limits for a single model are left out. An entry has `window_minutes` (300 or 10080), `percent` as the provider sent it, and `resets_at`, which is empty when the provider gives no reset time. |
-| `credits` | Empty when credits are not in use. For Claude, that means that extra usage is off. |
+| `credits` | Empty when credits are not in use. For Claude, that means that extra usage is off. For Codex, it means that the account has no credits and no spending cap. |
 | `credits.spent`, `credits.cap` | The amount spent, and the spending cap if there is one |
-| `credits.left`, `credits.total` | The balance, and the total that it came from. `total` is empty when it is not known. |
-| `credits.failure` | Why the balance could not be read. The limits are still good. |
+| `credits.left`, `credits.total` | The balance, and the total that it came from. Each is empty when it is not known. Codex never sends a total. |
+| `credits.unlimited` | True when Codex says that the credits have no limit. Then `left` is empty. Always false for Claude. |
+| `credits.failure` | Why the credits could not be read. The limits are still good. |
 | `failure` | Why the whole read failed. Then `limits` and `credits` are empty. |
 
 An amount has a `value` and a `unit`, such as `USD` or `credits`.
@@ -82,12 +79,13 @@ A failure has a `kind`, a short `reason` and `retry_after_seconds`:
 
 - `login`: there is no login, it ended and was not renewed, or the provider refused it.
 - `rate_limited`: the provider answered 429. `retry_after_seconds` holds its `Retry-After`, if it sent
-  one. The reader never tries again by itself.
-- `unavailable`: there was no answer, or the answer cannot be read.
+  one. It is always empty for Codex, which does not pass it on. The reader never tries again by itself.
+- `unavailable`: there was no answer, the answer cannot be read, or it was another error. An HTTP 403 is
+  `login` for Claude and `unavailable` for Codex, because Codex treats only 401 as a refused login.
 
-## Compare the reader with Claude's own page
+## Compare the readers with the providers' own pages
 
-Do steps 4 to 6 within one minute, while nothing else uses the Claude account.
+Do steps 4 to 6 for one provider at a time, within one minute, while nothing else uses that account.
 
 1. Build the image from the root of the repository.
 
@@ -95,31 +93,35 @@ Do steps 4 to 6 within one minute, while nothing else uses the Claude account.
    docker build --platform linux/arm64 -t tokenusage-backend backend
    ```
 
-2. Create the container again from the new image. The first command reports an error when there is no
-   old container. Ignore it.
+2. Create the container again from the new image. The logins stay on the volume. The first command
+   reports an error when there is no old container. Ignore it.
 
    ```sh
    docker rm -f tokenusage-logins
    docker run -d --name tokenusage-logins --init -v tokenusage-logins:/logins tokenusage-backend sleep infinity
    ```
 
-3. Sign in to Claude, unless the volume already holds a login. Open the link in a browser, then paste
-   the code that the browser shows.
-
-   ```sh
-   docker exec -it tokenusage-logins claude auth login
-   ```
-
+3. [Sign in](#sign-in), unless the volume already holds the login.
 4. Run the reader.
+
+   For Claude:
 
    ```sh
    docker exec tokenusage-logins python -m tokenusage.claude
    ```
 
-5. Open [Claude's usage page](https://claude.ai/settings/usage) in the browser that you used to sign
-   in, so that both show the same account.
-6. Compare each `percent` with the page. `42.0` is the same as 42%. If the reader shows a fraction,
-   such as `42.6`, write down both numbers.
+   For Codex:
+
+   ```sh
+   docker exec tokenusage-logins python -m tokenusage.codex
+   ```
+
+5. Open the usage page of [Claude](https://claude.ai/settings/usage) or
+   [Codex](https://chatgpt.com/settings/usage) in the browser that you used to sign in, so that both
+   show the same account.
+6. Compare each `percent` with the page. `percent` is what is used, and `42.0` is the same as 42%. If
+   the page shows what is left, subtract its number from 100 first. If the reader shows a fraction, such
+   as `42.6`, write down both numbers.
 
 ## Keep the logins fresh
 
@@ -129,7 +131,8 @@ Do steps 4 to 6 within one minute, while nothing else uses the Claude account.
   command starts no session, so it needs no model.
 
 - **Codex:** no command is needed. By its source code, Codex 0.180.0 renews the login during a usage
-  read when the access token has 5 minutes or less left.
+  read when the access token has 5 minutes or less left. A forced stop during a renewal can lose the
+  login, so the reader closes the connection and gives Codex 60 seconds to stop before it forces it.
 
 ## Check a restart
 
