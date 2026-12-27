@@ -1,0 +1,225 @@
+# The push message
+
+The backend sends this message to the phone. The [app](../app) reads it. The backend and the app are released separately, so follow [the rules for a change](#change-the-format) before you change it.
+
+There are two kinds of message, and each has its own key in the `data` of the push:
+
+| Key | Content | When it is sent |
+|---|---|---|
+| `usage` | The newest reading of both providers | After every check, also while a provider fails |
+| `alert` | One limit that reached 90% | Once for each window |
+
+The app does not show `alert` yet. It ignores the message.
+
+The value of each key is a string that holds one JSON object.
+
+## Send a message
+
+Use the [HTTP v1 API](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages) of Firebase.
+
+```json
+{
+  "message": {
+    "fid": "PUSH_ID",
+    "data": {"usage": "{\"claude\": {}, \"codex\": {}}"},
+    "android": {"priority": "normal", "collapse_key": "usage"}
+  }
+}
+```
+
+- **`fid`** is the push ID that the app shows. The older field `token` is deprecated.
+- **Never add `notification`.** With it, Android shows the message itself while the app is closed, and the widget gets nothing.
+- **`usage`** has normal priority and the collapse key `usage`, so a new reading replaces an undelivered one.
+- **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message.
+- **The limit is 4,096 bytes** for all of `data`. A healthy message with a full 7-day graph is about 2,600 bytes, and one with every field is about 3,000.
+
+## Rules for every value
+
+- A time is a whole number of seconds since 1970-01-01 UTC.
+- A percent is what is used, as the provider sent it. `42.0` is 42%. The app rounds it to a whole number.
+- Leave a field out when it has no value. The app reads `null` in the same way.
+
+## `usage`
+
+The object has one entry for each provider, `claude` and `codex`. **Every message must have both.** A newer message replaces an undelivered one, and the app ignores an older one that arrives late. An update that is only in the lost message never reaches the phone.
+
+Some examples below show one provider, to keep them short.
+
+```json
+{
+  "claude": {
+    "read_at": 1798344000,
+    "limits": [
+      {"window_minutes": 300, "percent": 42.0, "resets_at": 1798353000},
+      {"window_minutes": 10080, "percent": 31.0, "resets_at": 1798776000}
+    ],
+    "next_try_at": 1798344300
+  },
+  "codex": {
+    "read_at": 1798344000,
+    "limits": [
+      {"window_minutes": 10080, "percent": 7.0, "resets_at": 1798862400}
+    ],
+    "next_try_at": 1798344300
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `read_at` | The time of the last **successful** reading. The app calculates the age from it. |
+| `limits` | The limits of that reading. Required with `read_at`. |
+| `credits` | The [credits](#credits) of that reading. Left out when credits are not in use. |
+| `failure` | Why the newest check failed. Left out when it succeeded. |
+| `next_try_at` | When the backend checks this provider again. The app shows it only with a `failure`. |
+
+### A limit
+
+| Field | Meaning |
+|---|---|
+| `window_minutes` | `300` for the 5-hour limit, `10080` for the 7-day limit. The app ignores any other length. |
+| `percent` | The percent used |
+| `resets_at` | The reset time. Left out when the provider gives none. Then the bar shows no time. |
+| `pace` | Optional. See [pace](#pace). |
+| `history` | Optional. See [history](#history). |
+
+Leave out a limit that the provider did not return. The app then shows no bar for it.
+
+### A failed check
+
+Send the numbers of the last successful reading again, with their old `read_at`, and add `failure`:
+
+```json
+{
+  "claude": {
+    "read_at": 1798343100,
+    "limits": [
+      {"window_minutes": 10080, "percent": 31.0, "resets_at": 1798776000}
+    ],
+    "failure": {"kind": "rate_limited", "reason": "Claude limits how often usage can be read"},
+    "next_try_at": 1798344900
+  }
+}
+```
+
+When the backend has no earlier numbers, leave out `read_at`, `limits` and `credits`. The app then keeps the numbers that it has:
+
+```json
+{
+  "codex": {
+    "failure": {"kind": "login", "reason": "Codex refused the login"},
+    "next_try_at": 1798344300
+  }
+}
+```
+
+`kind` is `login`, `rate_limited` or `unavailable`. The widget shows "Rate limited" for `rate_limited`, and `reason` for every other kind. Keep `reason` short, because the widget has one line for it and the next try.
+
+### Credits
+
+```json
+{
+  "claude": {
+    "read_at": 1798344000,
+    "limits": [
+      {"window_minutes": 10080, "percent": 100.0, "resets_at": 1798776000}
+    ],
+    "credits": {
+      "spent": {"value": "65.06", "unit": "USD"},
+      "cap": {"value": "200.00", "unit": "USD"},
+      "left": {"value": "34.94", "unit": "USD"},
+      "total": {"value": "100.00", "unit": "USD"}
+    }
+  },
+  "codex": {
+    "read_at": 1798344000,
+    "limits": [
+      {"window_minutes": 10080, "percent": 100.0, "resets_at": 1798862400}
+    ],
+    "credits": {
+      "left": {"value": "1250", "unit": "credits"}
+    }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `spent`, `cap` | The amount spent, and the spending cap if there is one |
+| `left`, `total` | The balance, and the total that it came from |
+| `unlimited` | `true` when the credits have no limit. Left out otherwise. |
+| `failure` | Why the credits could not be read, with `kind` and `reason`. The limits are still good. |
+
+An amount has a `value`, which is a decimal number in a string, and a `unit`, which is a currency code or `credits`.
+
+Send the credits whenever they are in use, also below 100%. The app decides when to show them.
+
+### Pace
+
+The pace of one limit, in percent per day:
+
+```json
+{
+  "claude": {
+    "read_at": 1798344000,
+    "limits": [
+      {
+        "window_minutes": 10080,
+        "percent": 30.0,
+        "resets_at": 1798776000,
+        "pace": {
+          "recent": {"percent_per_day": 10.0, "covers_minutes": 1440, "percent_at_reset": 80.0},
+          "average": {"percent_per_day": 15.0, "percent_at_reset": 105.0, "runs_out_at": 1798747200},
+          "even": {"percent_per_day": 14.0}
+        },
+        "history": {"start": 1798171200, "step_minutes": 120, "percents": [0, 1.5, 2, null, 4]}
+      }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `recent` | The rise over the last seventh of the window |
+| `average` | The percent used, divided by the time since the window began |
+| `even` | The pace that uses exactly the rest by the reset |
+| `percent_per_day` | The pace |
+| `covers_minutes` | The time that `recent` covers. It is shorter than a seventh of the window when there are not enough readings. |
+| `percent_at_reset` | The percent at the reset if this pace continues. It can be more than 100. |
+| `runs_out_at` | When the limit reaches 100% at this pace. Left out when that is after the reset. |
+
+Leave out `recent` and `average` for a window that is not in use.
+
+### History
+
+The points of the graph for the 7-day limit. The first point is at `start`, and each next one is `step_minutes` later. `percents` has one number for each point, or `null` when there is no reading for it. Send the whole window every time, because a phone that was off gets only the newest message.
+
+## `alert`
+
+```json
+{"provider": "claude", "window_minutes": 300, "percent": 90.0, "resets_at": 1798353000}
+```
+
+`provider` is `claude` or `codex`. The other fields are the same as in a limit. The app has no rule against repeats, so send each alert once.
+
+## Build a message from a reading
+
+[`reading.py`](../backend/tokenusage/reading.py) defines the reading of the backend. The names are the same, with these differences:
+
+- **A failed `Reading` has the time of the failure in `read_at`.** Never send that time. Send the `read_at` of the last successful reading, or old numbers look new.
+- `retry_after_seconds` is not sent. Use it to calculate `next_try_at`.
+- An amount of `Decimal` becomes a string.
+
+## What the app does with a message
+
+- It saves the newest entry of each provider, and shows it until a newer one comes.
+- It ignores a message that Google received before the last one it saved, because messages can arrive out of order.
+- It ignores a message that it cannot read, and keeps what it has.
+- It ignores a provider and a field that it does not know.
+
+## Change the format
+
+- You can add a field. An older app ignores it.
+- Do not change the meaning of a field or remove a required one. Add a new field, and send both until the phone has the new app.
+- Change this page in the same pull request. A unit test of the app reads every example on it.

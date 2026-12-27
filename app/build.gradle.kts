@@ -43,4 +43,9 @@ android {
 dependencies {
     implementation("com.google.firebase:firebase-messaging:26.0.3")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20261213")
+}
+
+tasks.withType<Test>().configureEach {
+    inputs.file(rootProject.file("docs/push-message.md"))
 }
