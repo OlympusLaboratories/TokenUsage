@@ -16,8 +16,8 @@ def replay(*reads):
     alerted, alerts = {}, []
     for now, *fields in reads:
         checks = {"usage": {"limits": [limit(*fields)]}, "alerted": alerted}
-        for window, ends_at, _ in due("claude", checks, now):
-            alerted = alerted | {window: ends_at}
+        for window, quiet_until, *_ in due("claude", checks, lambda now=now: now):
+            alerted = alerted | {window: quiet_until}
             alerts.append(now)
     return alerts
 
@@ -31,7 +31,8 @@ def test_an_alert_names_the_limit_the_percent_and_the_reset_time():
     limits = [limit(42.0), limit(91.0, RESET, 10080)]
     checks = {"usage": {"limits": limits}, "alerted": {"300": RESET}}
     fields = {"window_minutes": 10080, "percent": 91.0, "resets_at": RESET}
-    assert list(due("codex", checks, NOW)) == [("10080", RESET, {"provider": "codex"} | fields)]
+    [(window, _, ttl, alert)] = due("codex", checks, lambda: NOW)
+    assert (window, ttl, alert) == ("10080", 7200, {"provider": "codex"} | fields)
 
 
 @pytest.mark.parametrize("shift", [-90, -1, 0, 1, 90])
@@ -62,6 +63,11 @@ def test_without_a_reset_time_the_alert_counts_for_one_window():
     assert replay(*reads) == [NOW, after]
 
 
+def test_an_estimated_end_does_not_hide_the_next_window():
+    following = NOW + 60 + FIVE_HOURS
+    assert replay((NOW, 90.0, None), (NOW + 9000, 90.0, following)) == [NOW, NOW + 9000]
+
+
 def test_a_reset_time_that_comes_and_goes_does_not_repeat():
     assert replay((NOW, 90.0), (NOW + 300, 91.0, None), (NOW + 600, 92.0)) == [NOW]
     assert replay((NOW, 90.0, None), (NOW + 300, 91.0), (NOW + 600, 92.0, None)) == [NOW]
@@ -74,4 +80,4 @@ def test_a_window_that_ended_does_not_alert():
 def test_the_old_numbers_of_a_failed_read_do_not_alert():
     failure = {"kind": "login", "reason": "Claude refused the login"}
     usage = {"limits": [limit(95.0)], "failure": failure}
-    assert list(due("claude", {"usage": usage, "alerted": {}}, NOW)) == []
+    assert list(due("claude", {"usage": usage, "alerted": {}}, lambda: NOW)) == []

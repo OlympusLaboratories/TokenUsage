@@ -35,9 +35,14 @@ class StopSignal:
 
 
 def stored(checks):
-    match checks:
-        case {"requested_at": int() | float() | None, "failures": int(), "usage": dict()}:
-            return {"alerted": {}} | checks
+    match {"alerted": {}} | checks:
+        case {
+            "requested_at": int() | float() | None,
+            "failures": int(),
+            "usage": dict(),
+            "alerted": dict(),
+        } as known:
+            return known
     raise ValueError
 
 
@@ -118,13 +123,14 @@ def send(name, push_files, data, android):
     return True
 
 
-def send_alerts(provider, state, file, push_files):
-    now = int(time.time())
-    for window, ends_at, fields in alert.due(provider, state[provider], now):
-        android = {"priority": "high", "ttl": f"{ends_at - now}s"}
+def send_alerts(provider, state, file, push_files, stopping):
+    for window, quiet_until, ttl, fields in alert.due(provider, state[provider], time.time):
+        if stopping.is_set():
+            return
+        android = {"priority": "high", "ttl": f"{ttl}s"}
         name = f"{provider}: alert for the {window}-minute limit"
         if send(name, push_files, {"alert": json.dumps(fields)}, android):
-            alerted = state[provider]["alerted"] | {window: ends_at}
+            alerted = state[provider]["alerted"] | {window: quiet_until}
             state[provider] = state[provider] | {"alerted": alerted}
             save(file, state)
 
@@ -147,7 +153,7 @@ def run(stopping):
         usage = {provider: checks["usage"] for provider, checks in state.items()}
         send("Message", push_files, {"usage": json.dumps(usage)}, REPLACEABLE)
         for provider in READERS:
-            send_alerts(provider, state, file, push_files)
+            send_alerts(provider, state, file, push_files, stopping)
         wait = CHECK_SECONDS
 
 
