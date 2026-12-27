@@ -1,0 +1,4 @@
+apiVersion: v2
+name: token-usage
+description: Reads Claude and Codex usage and sends it to the phone
+version: 0.0.0

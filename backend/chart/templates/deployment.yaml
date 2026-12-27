@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: token-usage
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: token-usage
+  template:
+    metadata:
+      labels:
+        app: token-usage
+    spec:
+      terminationGracePeriodSeconds: 210
+      shareProcessNamespace: true
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: homelab-pull-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: service
+          image: {{ required "image is not set" .Values.image }}
+          env:
+            - name: FIREBASE_KEY_FILE
+              value: /secrets/key.json
+            - name: PUSH_ID_FILE
+              value: /secrets/push-id
+          resources:
+            requests:
+              cpu: 25m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: logins
+              mountPath: /logins
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+      volumes:
+        - name: logins
+          persistentVolumeClaim:
+            claimName: token-usage-logins
+        - name: secrets
+          secret:
+            secretName: token-usage
