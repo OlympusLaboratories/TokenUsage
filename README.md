@@ -54,7 +54,7 @@ The widget shows **No reading yet** until the first message arrives. After that,
 
 ### Send test readings
 
-[`send_test_messages.py`](tools/send_test_messages.py) sends six test messages and tells you what the widget must show after each one. You need Python 3.9 or later, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and an account that can send messages in the Firebase project.
+[`send_test_messages.py`](tools/send_test_messages.py) sends six test messages and tells you what the widget must show after each one. You need Python 3.9 or later, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and an account that can send messages in the Firebase project. The account also needs the permission `serviceusage.services.use` in that project, which the role **Service Usage Consumer** contains.
 
 1. Add the widget to the home screen, and keep the home screen open.
 2. On the computer, sign in.

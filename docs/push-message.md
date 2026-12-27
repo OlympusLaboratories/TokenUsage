@@ -9,6 +9,8 @@ There are two kinds of message, and each has its own key in the `data` of the pu
 | `usage` | The newest reading of both providers | After every check, also while a provider fails |
 | `alert` | One limit that reached 90% | Once for each window |
 
+The app does not show `alert` yet. It ignores the message.
+
 The value of each key is a string that holds one JSON object.
 
 ## Send a message
@@ -39,7 +41,9 @@ Use the [HTTP v1 API](https://firebase.google.com/docs/reference/fcm/rest/v1/pro
 
 ## `usage`
 
-The object has one entry for each provider, `claude` and `codex`. The app keeps what it has for a provider that is not in the message.
+The object has one entry for each provider, `claude` and `codex`. **Every message must have both.** A newer message replaces an undelivered one, and the app ignores an older one that arrives late. An update that is only in the lost message never reaches the phone.
+
+Some examples below show one provider, to keep them short.
 
 ```json
 {
