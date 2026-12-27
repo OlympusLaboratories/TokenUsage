@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="push_id">Push ID</string>
+    <string name="push_id_missing">No push ID yet. The phone needs Google Play services and a network connection.</string>
+    <string name="push_id_copy">Copy</string>
+    <string name="push_id_copied">Copied</string>
+    <string name="push_id_channel">Push ID changes</string>
+    <string name="push_id_changed">The push ID changed</string>
+    <string name="push_id_store_again">Copy the new push ID and store it for the backend.</string>
+</resources>
