@@ -39,7 +39,7 @@ The push ID is a Firebase installation ID. To send to it, use the `fid` field of
 ### Add the widget
 
 1. On the phone, touch and hold an empty place on the home screen, then tap **Widgets**.
-2. Find **TokenUsage** and drag the widget to the home screen. To make it larger later, touch and hold it, then drag its edge.
+2. Find **TokenUsage** and drag the widget to the home screen. To make it larger, touch and hold it, then drag its edge. Do this if a line is cut off, for example with large text.
 
 The widget shows **No reading yet** until the first message arrives. After that, it shows the limits that each provider returned, with the percent used and the time left until the reset. On the right of each name is the age of the reading.
 
@@ -49,6 +49,7 @@ The widget shows **No reading yet** until the first message arrives. After that,
 | **Rate limited** or another reason, below the name | The last check failed. The numbers are from the last good reading. |
 | **Next try in** | The time until the backend checks this provider again |
 | **Reset passed** | The limit was reset after this reading, so the percent is out of date |
+| **Credit**, below the bars | A limit is at 100% and credits pay for the work. The line shows [what is left or spent](docs/push-message.md#credits). |
 
 [`docs/push-message.md`](docs/push-message.md) defines the message that fills the widget.
 
@@ -62,7 +63,7 @@ An alert tells you that a limit reached 90%. The phone shows it as a notificatio
 
 ### Send test readings
 
-[`send_test_messages.py`](tools/send_test_messages.py) sends six test messages and tells you what the widget must show after each one. You need Python 3.9 or later, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and an account that can send messages in the Firebase project. The account also needs the permission `serviceusage.services.use` in that project, which the role **Service Usage Consumer** contains.
+[`send_test_messages.py`](tools/send_test_messages.py) sends test messages and tells you what the widget must show after each one. You need Python 3.9 or later, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and an account that can send messages in the Firebase project. The account also needs the permission `serviceusage.services.use` in that project, which the role **Service Usage Consumer** contains.
 
 1. Add the widget to the home screen, and keep the home screen open.
 2. On the computer, sign in.
@@ -79,7 +80,7 @@ An alert tells you that a limit reached 90%. The phone shows it as a notificatio
 
 4. Paste the project ID. It is in the [Firebase console](https://console.firebase.google.com/), under **Project settings**.
 5. Paste the push ID from the app.
-6. Press Enter to send a message, and compare the widget with the text in the terminal. Do this for each of the six messages.
+6. Press Enter to send a message, and compare the widget with the text in the terminal. Do this for each message.
 
 The test numbers stay on the widget until the next real reading arrives.
 

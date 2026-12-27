@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.SystemClock
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 
@@ -72,6 +73,7 @@ private fun Context.providerViews(name: String, usage: Usage, now: Long): Remote
     for (limit in usage.limits) {
         views.addView(R.id.limits, limitViews(limit, now))
     }
+    usage.creditLine?.let { views.addView(R.id.limits, creditViews(it)) }
     return views
 }
 
@@ -86,6 +88,20 @@ private fun Context.limitViews(limit: Limit, now: Long): RemoteViews {
     } else {
         views.setTextViewText(R.id.time_left, if (limit.resetsAt == null) "" else getString(R.string.reset_passed))
     }
+    return views
+}
+
+private fun Context.creditViews(line: CreditLine): RemoteViews {
+    val views = RemoteViews(packageName, R.layout.usage_limit)
+    views.setTextViewText(R.id.window, getString(R.string.credit))
+    if (line.percent == null) {
+        views.setViewVisibility(R.id.used, View.INVISIBLE)
+    } else {
+        views.setProgressBar(R.id.used, 100, line.percent, false)
+    }
+    views.setTextViewText(R.id.percent, line.text)
+    views.setViewLayoutMargin(R.id.percent, RemoteViews.MARGIN_START, 8f, TypedValue.COMPLEX_UNIT_DIP)
+    views.setViewVisibility(R.id.time_left, View.GONE)
     return views
 }
 

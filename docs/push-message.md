@@ -150,7 +150,17 @@ When the backend has no earlier numbers, leave out `read_at`, `limits` and `cred
 
 An amount has a `value`, which is a decimal number in a string, and a `unit`, which is a currency code or `credits`.
 
-Send the credits whenever they are in use, also below 100%. The app decides when to show them.
+Send the credits whenever they are in use, also below 100%. The app shows a credit line only while a limit of that provider is at 100%:
+
+| Provider | Fields | Credit line |
+|---|---|---|
+| `claude` | `left` and `total` | `65% ($34.94 left of $100.00)`, with a bar of the part that is used |
+| `claude` | `left` without `total` | `$34.94 left` |
+| `claude` | `spent` without `left` | `$65.06 spent` |
+| `codex` | `left` above 0 | `1,250 credits left` |
+| `codex` | `left` above 0, `spent` and `cap` | `1,250 credits left`, with a bar of `spent` as a part of `cap` |
+
+With any other fields, there is no credit line.
 
 ### Pace
 
