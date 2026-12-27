@@ -54,10 +54,12 @@ The service reads both usages about every 5 minutes. After each round it sends o
 [message](../docs/push-message.md) with both providers to the phone, and
 [one alert](#when-the-service-sends-an-alert) for each limit that reached 90%.
 
-1. Make the folder `~/tokenusage-secrets`, outside this repository. Put two files in it that user 1000 can
+1. Make the folder `~/tokenusage-secrets`, outside this repository. Put four files in it that user 1000 can
    read:
    - `key.json`: the JSON key of a Google service account that can send messages in the Firebase project
    - `push-id`: the push ID that the app shows
+   - `telegram-token`: the token of the Telegram bot that [reports a fault](#when-something-is-broken)
+   - `telegram-chat-id`: the ID of the chat that gets the reports
 2. [Sign in](#sign-in) to both providers.
 3. Start the service.
 
@@ -65,6 +67,7 @@ The service reads both usages about every 5 minutes. After each round it sends o
    docker run -d --name tokenusage --init -v tokenusage-logins:/logins \
      -v ~/tokenusage-secrets:/secrets:ro \
      -e FIREBASE_KEY_FILE=/secrets/key.json -e PUSH_ID_FILE=/secrets/push-id \
+     -e TELEGRAM_TOKEN_FILE=/secrets/telegram-token -e TELEGRAM_CHAT_ID_FILE=/secrets/telegram-chat-id \
      tokenusage-backend
    ```
 
@@ -89,10 +92,12 @@ docker stop -t 210 tokenusage
 |---|---|
 | `FIREBASE_KEY_FILE` | The path of the sending key. The Firebase project is the project of this key. |
 | `PUSH_ID_FILE` | The path of the file with the push ID |
+| `TELEGRAM_TOKEN_FILE` | The path of the file with the bot token |
+| `TELEGRAM_CHAT_ID_FILE` | The path of the file with the chat ID |
 | `STATE_DIR` | The folder for the stored state. The image sets it to `/logins/state`. |
 
-The service reads both files again in every round, so a new key or push ID needs no restart. It does not
-start when a variable is missing.
+The service reads a file again each time it needs it, so a new key, push ID, token or chat ID needs no
+restart. It does not start when a variable is missing.
 
 ### When the service reads
 
@@ -104,7 +109,8 @@ start when a variable is missing.
 - **When only the credits fail**, the read is a good read. A `Retry-After` for the credits is not used.
 - **While a provider waits**, every message still has its last numbers, the reason and the next try.
 - **When Google refuses the message with both providers**, the log shows `Message not sent` with the reason.
-  The service does not send that message again. The next round sends newer numbers.
+  The service does not send that message again. The next round sends newer numbers,
+  unless Google [rejected the push ID](#when-something-is-broken).
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
 
@@ -125,10 +131,32 @@ old numbers of a failed read and credits never cause an alert.
   again after the next good read. If Google accepted the alert but its answer was lost, the phone gets the
   alert twice.
 
+### When something is broken
+
+The service sends a Telegram message for each of these faults:
+
+| The message says | What to do |
+|---|---|
+| Google rejected the push ID | Copy the push ID from the app and store it. Until the ID changes, the service sends nothing to the phone. It never sends to the rejected ID again. |
+| Google rejected the sending key | Store a key that works, and check that its account can send messages in the Firebase project. With `SENDER_ID_MISMATCH`, the push ID and the key belong to different Firebase projects. |
+| Claude or Codex has no login, or refused it | [Sign in](#sign-in) again. In the cluster, [sign in inside the pod](#sign-in-inside-the-pod). |
+
+- **While a fault remains**, the message comes again after an hour, not sooner. A restart does not repeat it.
+- **After the repair**, one message says that it works again. For the push ID and the key, that is when Google
+  accepts a message. For a login, it is after the next good read.
+- **A rate limit or an outage** sends no Telegram message, and does not count as a repair.
+- **When Telegram does not accept a message**, the log shows `Telegram message not sent`. The service tries
+  again in the next round.
+
+`faults.json` in `STATE_DIR` holds the time of the last message for each fault, and a SHA-256 hash of the
+rejected push ID. When the service cannot read this file, it starts with no known fault.
+
+To send to a rejected push ID again, delete `faults.json` and restart the service at once.
+
 ## Run it in the cluster
 
-The [chart](chart) runs one copy of the service in the namespace `token-usage`. The logins and
-`checks.json` are on the volume `token-usage-logins`, which stays when the chart is removed.
+The [chart](chart) runs one copy of the service in the namespace `token-usage`. The logins,
+`checks.json` and `faults.json` are on the volume `token-usage-logins`, which stays when the chart is removed.
 
 The namespace needs the image pull secret `homelab-pull-secret` and access to the secret store
 `homelab-secret-manager`. The chart reads these entries from that store:
@@ -137,7 +165,8 @@ The namespace needs the image pull secret `homelab-pull-secret` and access to th
 |---|---|
 | `token-usage-fcm-key` | The JSON key that sends the messages |
 | `token-usage-push-id` | The push ID that the app shows |
-| `token-usage-telegram-token` | The token of the Telegram bot. The service does not use it yet. |
+| `token-usage-telegram-token` | The token of the Telegram bot that [reports a fault](#when-something-is-broken) |
+| `token-usage-telegram-chat-id` | The ID of the chat that gets the reports |
 
 The pod does not start until every entry has a value. A changed value reaches the service in about an hour,
 without a restart.

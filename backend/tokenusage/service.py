@@ -10,9 +10,11 @@ from select import select
 
 from google.auth.exceptions import GoogleAuthError
 
-from tokenusage import alert, claude, codex, push
+from tokenusage import alert, claude, codex
+from tokenusage.faults import Faults
 from tokenusage.message import entry
 from tokenusage.reading import Failure, Reading
+from tokenusage.state import save
 
 READERS = {"claude": claude.read, "codex": codex.read}
 CHECK_SECONDS = 5 * 60
@@ -58,18 +60,6 @@ def load(file):
         return dict.fromkeys(READERS, never | {"requested_at": None})
 
 
-def save(file, state):
-    new = file.with_suffix(".new")
-    with new.open("w") as out:
-        json.dump(state, out)
-        out.flush()
-        os.fsync(out.fileno())
-    new.replace(file)
-    folder = os.open(file.parent, os.O_RDONLY)
-    os.fsync(folder)
-    os.close(folder)
-
-
 def first_wait(state):
     now = time.time()
     times = [checks["requested_at"] for checks in state.values()]
@@ -113,9 +103,9 @@ def check(provider, state, file):
     log.info("%s: %s. Next check in %d minutes", provider, result, wait // 60)
 
 
-def send(name, push_files, data, android):
+def send(name, faults, data, android):
     try:
-        push.send(*push_files, data, android)
+        faults.push(data, android)
     except (OSError, ValueError, GoogleAuthError) as error:
         log.warning("%s not sent: %s: %s", name, type(error).__name__, error)
         return False
@@ -123,13 +113,13 @@ def send(name, push_files, data, android):
     return True
 
 
-def send_alerts(provider, state, file, push_files, stopping):
+def send_alerts(provider, state, file, faults, stopping):
     for window, quiet_until, ttl, fields in alert.due(provider, state[provider], time.time):
         if stopping.is_set():
             return
         android = {"priority": "high", "ttl": f"{ttl}s"}
         name = f"{provider}: alert for the {window}-minute limit"
-        if send(name, push_files, {"alert": json.dumps(fields)}, android):
+        if send(name, faults, {"alert": json.dumps(fields)}, android):
             alerted = state[provider]["alerted"] | {window: quiet_until}
             state[provider] = state[provider] | {"alerted": alerted}
             save(file, state)
@@ -139,6 +129,8 @@ def run(stopping):
     folder, *push_files = (
         os.environ[name] for name in ("STATE_DIR", "FIREBASE_KEY_FILE", "PUSH_ID_FILE")
     )
+    telegram_files = os.environ["TELEGRAM_TOKEN_FILE"], os.environ["TELEGRAM_CHAT_ID_FILE"]
+    faults = Faults(Path(folder, "faults.json"), push_files, telegram_files)
     file = Path(folder, "checks.json")
     state = load(file)
     wait = first_wait(state)
@@ -151,9 +143,11 @@ def run(stopping):
             else:
                 log.info("%s: not checked, because it is backing off", provider)
         usage = {provider: checks["usage"] for provider, checks in state.items()}
-        send("Message", push_files, {"usage": json.dumps(usage)}, REPLACEABLE)
+        send("Message", faults, {"usage": json.dumps(usage)}, REPLACEABLE)
         for provider in READERS:
-            send_alerts(provider, state, file, push_files, stopping)
+            send_alerts(provider, state, file, faults, stopping)
+        if not stopping.is_set():
+            faults.report(usage)
         wait = CHECK_SECONDS
 
 
