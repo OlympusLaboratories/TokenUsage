@@ -149,6 +149,21 @@ class UsageTest {
     }
 
     @Test
+    fun savedCreditsThatCannotBeReadLoseOnlyTheirLine() {
+        val codex = withCredits("codex", """{"left": ${amount("1250", "credits")}}""")
+        for (left in listOf("""{"value": "34.94"}""", amount("NaN"), amount("much"))) {
+            val saved = withCredits("claude", """{"left": $left}""").dropLast(1) + ", " + codex.drop(1)
+            assertThrows(left, JSONException::class.java) { merge(null, saved) }
+            for (message in listOf(saved, merge(saved, """{"claude": ${failed("login", NOW)}}"""))) {
+                val usages = parse(message)
+                assertNull(left, usages.getValue("claude").creditLine)
+                assertEquals(left, listOf(Limit(10080, 100, null)), usages.getValue("claude").limits)
+                assertEquals(left, "1,250 credits left", usages.getValue("codex").creditLine?.text)
+            }
+        }
+    }
+
+    @Test
     fun aClaudeBalanceWithATotalHasABar() {
         val credits = """{"spent": ${amount("65.06")}, "cap": ${amount("200.00")}, "left": ${amount("34.94")}, "total": ${amount("100.00")}}"""
         assertEquals(CreditLine("65% ($34.94 left of $100.00)", 65), creditLine(withCredits("claude", credits)))
@@ -176,6 +191,26 @@ class UsageTest {
     fun aCodexSpendingCapAddsABar() {
         val credits = """{"left": ${amount("1250", "credits")}, "spent": ${amount("8000", "credits")}, "cap": ${amount("25000", "credits")}}"""
         assertEquals(CreditLine("1,250 credits left", 32), creditLine(withCredits("codex", credits)))
+    }
+
+    @Test
+    fun aTotalOrACapOfZeroHasNoBar() {
+        for (spent in listOf("0", "12.34")) {
+            val credits = """{"left": ${amount("1250", "credits")}, "spent": ${amount(spent)}, "cap": ${amount("0")}}"""
+            assertEquals(CreditLine("1,250 credits left"), creditLine(withCredits("codex", credits)))
+        }
+        for (left in listOf("0.00", "34.94")) {
+            val credits = """{"left": ${amount(left)}, "total": ${amount("0.00")}}"""
+            assertEquals(CreditLine("$$left left"), creditLine(withCredits("claude", credits)))
+        }
+    }
+
+    @Test
+    fun theLargestAmountsStillGiveTheRightBar() {
+        val codex = """{"left": ${amount("1", "credits")}, "spent": ${amount("4e307")}, "cap": ${amount("1.6e308")}}"""
+        val claude = """{"left": ${amount("1.2e308")}, "total": ${amount("1.6e308")}}"""
+        assertEquals(25, creditLine(withCredits("codex", codex))?.percent)
+        assertEquals(25, creditLine(withCredits("claude", claude))?.percent)
     }
 
     @Test

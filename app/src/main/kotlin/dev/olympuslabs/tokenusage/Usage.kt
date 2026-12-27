@@ -36,15 +36,15 @@ data class Timer(val days: Long, val base: Long) {
     val format = if (days == 0L) "%s" else "${days}d %s"
 }
 
-fun parse(message: String): Map<String, Usage> {
+fun parse(message: String, refuseBadCredits: Boolean = false): Map<String, Usage> {
     val json = JSONObject(message)
-    return PROVIDERS.keys.filterNot(json::isNull).associateWith { usage(it, json.getJSONObject(it)) }
+    return PROVIDERS.keys.filterNot(json::isNull).associateWith { usage(it, json.getJSONObject(it), refuseBadCredits) }
 }
 
 fun merge(stored: String?, received: String): String {
     val new = JSONObject(received)
     val merged = JSONObject(stored ?: "{}")
-    for (provider in parse(received).keys) {
+    for (provider in parse(received, refuseBadCredits = true).keys) {
         val entry = new.getJSONObject(provider)
         val kept = merged.optJSONObject(provider)
         if (kept != null && entry.isNull("read_at")) {
@@ -57,32 +57,38 @@ fun merge(stored: String?, received: String): String {
     return merged.toString()
 }
 
-private fun usage(provider: String, json: JSONObject): Usage {
+private fun usage(provider: String, json: JSONObject, refuseBadCredits: Boolean): Usage {
     val readAt = json.time("read_at")
     val limits = if (readAt == null) emptyList() else json.getJSONArray("limits").let { limits ->
         List(limits.length()) { limit(limits.getJSONObject(it)) }
     }.filter { it.windowMinutes in WINDOWS }.sortedBy { it.windowMinutes }
+    val creditLine = try {
+        json.optJSONObject("credits")?.let { creditLine(provider, it) }
+    } catch (error: JSONException) {
+        if (refuseBadCredits) throw error
+        null
+    }
     return Usage(
         readAt,
         limits,
         json.optJSONObject("failure")?.let { Failure(it.getString("kind"), it.getString("reason")) },
         json.time("next_try_at"),
-        json.optJSONObject("credits")?.let { creditLine(provider, it) }?.takeIf { limits.any { it.percent == 100 } },
+        creditLine?.takeIf { limits.any { it.percent == 100 } },
     )
 }
 
 private fun creditLine(provider: String, credits: JSONObject): CreditLine? {
     val left = credits.amount("left")
-    val total = credits.amount("total")
+    val total = credits.amount("total")?.takeIf { it.value > 0 }
     val spent = credits.amount("spent")
-    val cap = credits.amount("cap")
+    val cap = credits.amount("cap")?.takeIf { it.value > 0 }
     return when {
         provider == "codex" -> left?.takeIf { it.value > 0 }?.let {
-            CreditLine("$it left", if (spent != null && cap != null) percent(100 * spent.value / cap.value) else null)
+            CreditLine("$it left", if (spent != null && cap != null) percent(spent.value / cap.value * 100) else null)
         }
         left == null -> spent?.let { CreditLine("$it spent") }
         total == null -> CreditLine("$left left")
-        else -> percent(100 * (total.value - left.value) / total.value).let { CreditLine("$it% ($left left of $total)", it) }
+        else -> percent((total.value - left.value) / total.value * 100).let { CreditLine("$it% ($left left of $total)", it) }
     }
 }
 

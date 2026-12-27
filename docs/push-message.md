@@ -154,11 +154,11 @@ Send the credits whenever they are in use, also below 100%. The app shows a cred
 
 | Provider | Fields | Credit line |
 |---|---|---|
-| `claude` | `left` and `total` | `65% ($34.94 left of $100.00)`, with a bar of the part that is used |
-| `claude` | `left` without `total` | `$34.94 left` |
+| `claude` | `left`, and `total` above 0 | `65% ($34.94 left of $100.00)`, with a bar of the part that is used |
+| `claude` | `left`, and no `total` or a `total` of 0 | `$34.94 left` |
 | `claude` | `spent` without `left` | `$65.06 spent` |
 | `codex` | `left` above 0 | `1,250 credits left` |
-| `codex` | `left` above 0, `spent` and `cap` | `1,250 credits left`, with a bar of `spent` as a part of `cap` |
+| `codex` | `left` above 0, `spent`, and `cap` above 0 | `1,250 credits left`, with a bar of `spent` as a part of `cap` |
 
 With any other fields, there is no credit line.
 
