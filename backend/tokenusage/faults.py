@@ -32,7 +32,7 @@ def load(file):
         return stored(json.loads(file.read_text()))
     except FileNotFoundError:
         pass
-    except ValueError:
+    except OSError, ValueError:
         log.warning("The stored faults cannot be read")
     return {"told_at": {}, "rejected_push_id": None}
 
@@ -63,6 +63,7 @@ class Faults:
         self.telegram_files = telegram_files
         self.state = load(file)
         self.told_at = self.state["told_at"]
+        self.accepted = False
 
     def broken(self, name, text):
         now = time.time()
@@ -78,6 +79,7 @@ class Faults:
             save(self.file, self.state)
 
     def push(self, data, android):
+        self.accepted = False
         push_id = Path(self.push_id_file).read_text().strip()
         fingerprint = sha256(push_id.encode()).hexdigest()
         if fingerprint == self.state["rejected_push_id"]:
@@ -88,8 +90,7 @@ class Faults:
         except (OSError, ValueError, GoogleAuthError) as error:
             self.check_refusal(error, fingerprint)
             raise
-        self.works("key", "Google accepts the sending key again.")
-        self.works("push_id", "Google accepts the push ID again.")
+        self.accepted = True
 
     def check_refusal(self, error, fingerprint):
         code = google_code(error)
@@ -104,7 +105,10 @@ class Faults:
             text = f"Google rejected the sending key{reason}. {NO_NUMBERS} Store a working key."
             self.broken("key", text)
 
-    def check_logins(self, usage):
+    def report(self, usage):
+        if self.accepted:
+            self.works("key", "Google accepts the sending key again.")
+            self.works("push_id", "Google accepts the push ID again.")
         for provider, entry in usage.items():
             name = provider.title()
             if "failure" not in entry:

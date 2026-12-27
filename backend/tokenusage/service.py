@@ -146,7 +146,8 @@ def run(stopping):
         send("Message", faults, {"usage": json.dumps(usage)}, REPLACEABLE)
         for provider in READERS:
             send_alerts(provider, state, file, faults, stopping)
-        faults.check_logins(usage)
+        if not stopping.is_set():
+            faults.report(usage)
         wait = CHECK_SECONDS
 
 

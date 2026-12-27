@@ -55,6 +55,7 @@ class Backend:
         self.rounds = 0
         self.stopped = False
         self.on_message = lambda: None
+        self.on_telegram = lambda: None
 
     def time(self):
         return self.now
@@ -110,6 +111,7 @@ def backend(tmp_path, monkeypatch, private_key):
             if self.path == "/botbot-token/sendMessage":
                 message = json.loads(body)
                 assert message["chat_id"] == "chat"
+                backend.on_telegram()
                 status, answer = backend.telegram_status, {}
                 if status == 200:
                     backend.telegrams.append(message["text"])
@@ -630,3 +632,59 @@ def test_no_alert_goes_to_a_rejected_id(backend):
     repair(backend, (backend.folder / "key.json").read_text())
     backend.run(1)
     assert [alert["percent"] for alert in alerts(backend)] == [92.0]
+
+
+def test_faults_that_cannot_be_opened_count_as_no_fault(backend, caplog):
+    (backend.folder / "faults.json").mkdir()
+    backend.run(1)
+    assert len(backend.messages) == 1
+    assert "The stored faults cannot be read" in caplog.text
+
+
+def test_an_alert_is_recorded_before_a_repair_is_told(backend):
+    recorded = []
+
+    def record():
+        checks = json.loads((backend.folder / "checks.json").read_text())
+        recorded.append(list(checks["claude"]["alerted"]))
+
+    key = (backend.folder / "key.json").read_text()
+    reject_key(backend)
+    backend.run(1)
+    repair(backend, key)
+    backend.on_telegram = record
+    backend.results["claude"] = [at(90.0)]
+    backend.run(1)
+    assert recorded == [["300"]]
+
+
+def test_a_refusal_later_in_the_round_cancels_the_repair(backend):
+    def refuse_alerts():
+        backend.status = 403 if "alert" in backend.messages[-1]["data"] else 200
+
+    key = (backend.folder / "key.json").read_text()
+    reject_key(backend)
+    backend.run(1)
+    repair(backend, key)
+    backend.on_message = refuse_alerts
+    backend.results["claude"] = [at(90.0)]
+    backend.run(1)
+    assert len(backend.messages) == 2
+    assert len(backend.telegrams) == 1
+
+
+def test_no_report_starts_after_a_stop(backend):
+    def stop():
+        backend.stopped = True
+
+    key = (backend.folder / "key.json").read_text()
+    reject_key(backend)
+    backend.run(1)
+    repair(backend, key)
+    backend.on_message = stop
+    backend.results["claude"] = [REFUSED]
+    backend.run(1)
+    assert len(backend.telegrams) == 1
+    backend.on_message, backend.stopped = lambda: None, False
+    backend.run(1)
+    assert backend.telegrams[1:] == ["🟢 TokenUsage: Google accepts the sending key again."]
