@@ -2,7 +2,7 @@ import json
 import os
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -132,12 +132,19 @@ def test_reads_limits_and_credits_with_one_request(app_server):
     assert app_server.stopped_by_itself()
 
 
+def test_the_time_of_a_reading_is_when_codex_answers(app_server):
+    app_server.will(usage(), stops_after=0.5)
+    reading = codex.read()
+    assert datetime.now(UTC) - reading.read_at >= timedelta(seconds=0.5)
+
+
 @pytest.mark.parametrize(
     ("primary", "secondary", "limits"),
     [
         (SESSION, WEEK, (Limit(300, 7.0, None), WEEK_LIMIT)),
         (MONTH, WEEK, (WEEK_LIMIT,)),
         (None, WEEK, (WEEK_LIMIT,)),
+        ({**WEEK, "resetsAt": 0}, None, (Limit(10080, 42.0, None),)),
     ],
 )
 def test_a_limit_is_found_by_its_length(app_server, primary, secondary, limits):
@@ -200,6 +207,10 @@ def test_an_unreadable_balance_keeps_the_limits(app_server, balance):
         ),
         (
             http_error("429 Too Many Requests", "authentication required"),
+            Failure("rate_limited", "Codex limits how often usage can be read"),
+        ),
+        (
+            http_error("429 Too Many Requests", "x" * 2**17),
             Failure("rate_limited", "Codex limits how often usage can be read"),
         ),
         (http_error("403 Forbidden"), Failure("unavailable", "Codex answered HTTP 403")),

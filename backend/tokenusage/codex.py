@@ -27,6 +27,7 @@ UNITS = {"credit": "credits", "usd": "USD"}
 INVALID_REQUEST = -32600
 ANSWER_SECONDS = 60
 STOP_SECONDS = 60
+LONGEST_LINE = 4 * 1024 * 1024
 UNREADABLE = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
 UNREADABLE_FAILURE = Failure("unavailable", "Codex sent an answer that cannot be read")
 
@@ -51,11 +52,11 @@ async def stop(process):
 
 async def ask():
     process = await asyncio.create_subprocess_exec(
-        *PROGRAM, stdin=PIPE, stdout=PIPE, stderr=DEVNULL
+        *PROGRAM, stdin=PIPE, stdout=PIPE, stderr=DEVNULL, limit=LONGEST_LINE
     )
     try:
         async with asyncio.timeout(ANSWER_SECONDS):
-            return await answer(process)
+            return await answer(process), datetime.now(UTC)
     finally:
         await stop(process)
 
@@ -79,7 +80,7 @@ def parse_limits(snapshot):
         Limit(
             window["windowDurationMins"],
             float(window["usedPercent"]),
-            window["resetsAt"] and datetime.fromtimestamp(window["resetsAt"], UTC),
+            datetime.fromtimestamp(window["resetsAt"], UTC) if window["resetsAt"] else None,
         )
         for window in windows
         if window["windowDurationMins"] in WINDOW_MINUTES
@@ -119,9 +120,9 @@ def read_credits(snapshot):
 
 
 def read():
-    limits, credits, failure = (), None, None
+    read_at, limits, credits, failure = None, (), None, None
     try:
-        message = asyncio.run(ask())
+        message, read_at = asyncio.run(ask())
         if "error" in message:
             failure = parse_failure(message["error"])
         else:
@@ -131,7 +132,7 @@ def read():
         failure = Failure("unavailable", "Codex did not answer")
     except UNREADABLE:
         failure = UNREADABLE_FAILURE
-    return Reading("codex", datetime.now(UTC), limits, credits, failure)
+    return Reading("codex", read_at or datetime.now(UTC), limits, credits, failure)
 
 
 if __name__ == "__main__":
