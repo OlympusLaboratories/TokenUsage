@@ -71,6 +71,8 @@ class Backend:
                 raise result
             read_at = datetime.fromtimestamp(self.now, UTC)
             self.now += 3
+            if isinstance(result, tuple):
+                return Reading(provider, read_at, result)
             limits = () if result else (Limit(10080, float(len(self.requests[provider])), None),)
             return Reading(provider, read_at, limits, failure=result)
 
@@ -139,6 +141,15 @@ def backend(tmp_path, monkeypatch, private_key):
 
 def usages(backend):
     return [json.loads(message["data"]["usage"]) for message in backend.messages]
+
+
+def alerts(backend):
+    data = [message["data"] for message in backend.messages if "alert" in message["data"]]
+    return [json.loads(each["alert"]) for each in data]
+
+
+def at(percent):
+    return (Limit(300, percent, datetime.fromtimestamp(START + 7200, UTC)),)
 
 
 def test_a_healthy_backend_checks_both_and_sends_one_message_each_round(backend, caplog):
@@ -326,3 +337,42 @@ def test_a_missing_file_does_not_stop_the_checks(backend, name):
     file.write_text(text)
     backend.run(1)
     assert len(backend.messages) == 1
+
+
+def test_a_limit_at_90_percent_sends_one_alert_even_after_a_restart(backend):
+    backend.results["claude"] = [at(90.0), at(95.0), at(100.0), at(100.0)]
+    backend.run(1)
+    usage, alert = backend.messages
+    assert usage["data"].keys() == {"usage"}
+    assert alert["data"].keys() == {"alert"}
+    assert alert["fid"] == "phone"
+    assert alert["android"] == {"priority": "high", "ttl": "7194s"}
+    first = {
+        "provider": "claude",
+        "window_minutes": 300,
+        "percent": 90.0,
+        "resets_at": START + 7200,
+    }
+    assert alerts(backend) == [first]
+    backend.run(3)
+    assert alerts(backend) == [first]
+
+
+def test_a_refused_alert_is_sent_again_after_the_next_good_read(backend, caplog):
+    backend.status = 500
+    backend.results["claude"] = [at(90.0), LIMITED, at(92.0), at(93.0)]
+    backend.run(2)
+    assert [alert["percent"] for alert in alerts(backend)] == [90.0]
+    assert "claude: alert for the 300-minute limit not sent" in caplog.text
+    backend.status = 200
+    backend.run(3)
+    assert [alert["percent"] for alert in alerts(backend)] == [90.0, 92.0]
+
+
+def test_a_state_from_before_the_alerts_keeps_its_numbers(backend):
+    before = CHECKS | {"requested_at": START, "usage": {"read_at": START, "limits": []}}
+    state = {"claude": before, "codex": before}
+    (backend.folder / "checks.json").write_text(json.dumps(state))
+    backend.results["claude"] = [LIMITED]
+    backend.run(1)
+    assert usages(backend)[0]["claude"]["read_at"] == START
