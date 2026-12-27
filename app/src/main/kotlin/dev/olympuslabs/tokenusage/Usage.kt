@@ -1,5 +1,8 @@
 package dev.olympuslabs.tokenusage
 
+import java.text.NumberFormat
+import java.util.Locale
+import org.json.JSONException
 import org.json.JSONObject
 
 val PROVIDERS = mapOf("claude" to "Claude", "codex" to "Codex")
@@ -11,21 +14,37 @@ data class Limit(val windowMinutes: Int, val percent: Int, val resetsAt: Long?)
 
 data class Failure(val kind: String, val reason: String)
 
-data class Usage(val readAt: Long?, val limits: List<Limit>, val failure: Failure?, val nextTryAt: Long?)
+data class CreditLine(val text: String, val percent: Int? = null)
+
+data class Usage(
+    val readAt: Long?,
+    val limits: List<Limit>,
+    val failure: Failure?,
+    val nextTryAt: Long?,
+    val creditLine: CreditLine? = null,
+)
+
+private data class Amount(val value: Double, val unit: String) {
+    override fun toString() = when (unit) {
+        "credits" -> NumberFormat.getInstance(Locale.US).format(value) + " credits"
+        "USD" -> "$%,.2f".format(Locale.US, value)
+        else -> "%,.2f".format(Locale.US, value) + " $unit"
+    }
+}
 
 data class Timer(val days: Long, val base: Long) {
     val format = if (days == 0L) "%s" else "${days}d %s"
 }
 
-fun parse(message: String): Map<String, Usage> {
+fun parse(message: String, refuseBadCredits: Boolean = false): Map<String, Usage> {
     val json = JSONObject(message)
-    return PROVIDERS.keys.filterNot(json::isNull).associateWith { usage(json.getJSONObject(it)) }
+    return PROVIDERS.keys.filterNot(json::isNull).associateWith { usage(it, json.getJSONObject(it), refuseBadCredits) }
 }
 
 fun merge(stored: String?, received: String): String {
     val new = JSONObject(received)
     val merged = JSONObject(stored ?: "{}")
-    for (provider in parse(received).keys) {
+    for (provider in parse(received, refuseBadCredits = true).keys) {
         val entry = new.getJSONObject(provider)
         val kept = merged.optJSONObject(provider)
         if (kept != null && entry.isNull("read_at")) {
@@ -38,24 +57,54 @@ fun merge(stored: String?, received: String): String {
     return merged.toString()
 }
 
-private fun usage(json: JSONObject): Usage {
+private fun usage(provider: String, json: JSONObject, refuseBadCredits: Boolean): Usage {
     val readAt = json.time("read_at")
     val limits = if (readAt == null) emptyList() else json.getJSONArray("limits").let { limits ->
         List(limits.length()) { limit(limits.getJSONObject(it)) }
+    }.filter { it.windowMinutes in WINDOWS }.sortedBy { it.windowMinutes }
+    val creditLine = try {
+        json.optJSONObject("credits")?.let { creditLine(provider, it) }
+    } catch (error: JSONException) {
+        if (refuseBadCredits) throw error
+        null
     }
     return Usage(
         readAt,
-        limits.filter { it.windowMinutes in WINDOWS }.sortedBy { it.windowMinutes },
+        limits,
         json.optJSONObject("failure")?.let { Failure(it.getString("kind"), it.getString("reason")) },
         json.time("next_try_at"),
+        creditLine?.takeIf { limits.any { it.percent == 100 } },
     )
+}
+
+private fun creditLine(provider: String, credits: JSONObject): CreditLine? {
+    val left = credits.amount("left")
+    val total = credits.amount("total")?.takeIf { it.value > 0 }
+    val spent = credits.amount("spent")
+    val cap = credits.amount("cap")?.takeIf { it.value > 0 }
+    return when {
+        provider == "codex" -> left?.takeIf { it.value > 0 }?.let {
+            CreditLine("$it left", if (spent != null && cap != null) percent(spent.value / cap.value * 100) else null)
+        }
+        left == null -> spent?.let { CreditLine("$it spent") }
+        total == null -> CreditLine("$left left")
+        else -> percent((total.value - left.value) / total.value * 100).let { CreditLine("$it% ($left left of $total)", it) }
+    }
+}
+
+private fun JSONObject.amount(name: String) = optJSONObject(name)?.let {
+    val value = it.getDouble("value")
+    if (!value.isFinite()) throw JSONException("The amount $name is not a finite number")
+    Amount(value, it.getString("unit"))
 }
 
 fun limit(json: JSONObject) = Limit(
     json.getInt("window_minutes"),
-    Math.round(json.getDouble("percent").coerceIn(0.0, 100.0)).toInt(),
+    percent(json.getDouble("percent")),
     json.time("resets_at"),
 )
+
+private fun percent(value: Double) = Math.round(value.coerceIn(0.0, 100.0)).toInt()
 
 private fun JSONObject.time(name: String) = if (isNull(name)) null else getLong(name) * 1000
 

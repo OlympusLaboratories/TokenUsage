@@ -28,6 +28,15 @@ def failure(kind, reason):
     }
 
 
+def amount(value, unit="USD"):
+    return {"value": value, "unit": unit}
+
+
+CLAUDE_BALANCE = {"spent": amount("65.06"), "left": amount("34.94")}
+CODEX_BALANCE = {"left": amount("1250", "credits")}
+CODEX_CAP = {"spent": amount("8000", "credits"), "cap": amount("25000", "credits")}
+
+
 CASES = (
     (
         "Both providers work",
@@ -64,6 +73,47 @@ CASES = (
         },
         "Codex keeps 10% and 64%. Its age goes on, and below its name is Codex refused the login.\n"
         "Claude shows 43% and 32%, and Rate limited is gone.",
+    ),
+    (
+        "Credits pay for both providers",
+        lambda: {
+            "claude": reading(100, 62) | {"credits": CLAUDE_BALANCE | {"total": amount("100.00")}},
+            "codex": reading(12, 100) | {"credits": CODEX_BALANCE},
+        },
+        "All four bars, and a Credit line below the two bars of each provider.\n"
+        "Claude: a bar and 65% ($34.94 left of $100.00).\n"
+        "Codex: 1,250 credits left, with no bar.",
+    ),
+    (
+        "Claude has no total, and Codex has a spending cap",
+        lambda: {
+            "claude": reading(100, 62) | {"credits": CLAUDE_BALANCE},
+            "codex": reading(12, 100) | {"credits": CODEX_BALANCE | CODEX_CAP},
+        },
+        "Claude: $34.94 left, with no bar.\n"
+        "Codex: 1,250 credits left, with a bar that is about one third full.",
+    ),
+    (
+        "The Claude balance cannot be read, and both providers fail",
+        lambda: {
+            "claude": reading(100, 62, minutes_ago=5)
+            | {"credits": {"spent": amount("65.06")}}
+            | failure("rate_limited", "Too many reads"),
+            "codex": reading(12, 100, minutes_ago=5)
+            | {"credits": CODEX_BALANCE | CODEX_CAP}
+            | failure("login", "Codex refused the login"),
+        },
+        "Claude: Rate limited below its name, and $65.06 spent with no bar.\n"
+        "Codex: Codex refused the login below its name, and the same Credit line as before.\n"
+        "No line is cut off. If one is, make the widget larger.",
+    ),
+    (
+        "Both providers are below 100% again",
+        lambda: {
+            "claude": reading(42, 62) | {"credits": CLAUDE_BALANCE},
+            "codex": reading(12, 63) | {"credits": CODEX_BALANCE},
+        },
+        "Four bars and no Credit line.",
     ),
     (
         "Old readings, in airplane mode",

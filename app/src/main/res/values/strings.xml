@@ -14,5 +14,6 @@
     <string name="old_age">Old · %s ago</string>
     <string name="rate_limited">Rate limited</string>
     <string name="next_try">Next try in %s</string>
+    <string name="credit">Credit</string>
     <string name="reset_passed">Reset passed</string>
 </resources>

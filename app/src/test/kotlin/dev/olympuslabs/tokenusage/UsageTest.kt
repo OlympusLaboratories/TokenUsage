@@ -29,6 +29,13 @@ class UsageTest {
     private fun usage(resetsAt: Long? = null, readAt: Long? = null, failure: Failure? = null, nextTryAt: Long? = null) =
         Usage(readAt, listOf(Limit(300, 50, resetsAt)), failure, nextTryAt)
 
+    private fun amount(value: String, unit: String = "USD") = """{"value": "$value", "unit": "$unit"}"""
+
+    private fun withCredits(provider: String, credits: String, limit: String = limit(10080, 100.0)) =
+        """{"$provider": {"read_at": ${NOW / SECOND}, "limits": [$limit], "credits": $credits}}"""
+
+    private fun creditLine(message: String) = parse(message).values.single().creditLine
+
     @Test
     fun barsMatchTheMessage() {
         val message = """{
@@ -121,10 +128,121 @@ class UsageTest {
             """{"claude": {"read_at": 1}}""",
             """{"claude": {"read_at": "soon", "limits": []}}""",
             """{"claude": {"read_at": 1, "limits": [{"window_minutes": 300}]}}""",
+            withCredits("claude", """{"left": ${amount("much")}}"""),
+            withCredits("codex", """{"left": {"value": "1250"}}"""),
         )
         for (message in unreadable) {
             assertThrows(message, JSONException::class.java) { merge(null, message) }
         }
+    }
+
+    @Test
+    fun aCreditAmountThatIsNotAFiniteNumberIsRefusedAtAnyPercent() {
+        for (value in listOf("NaN", "Infinity", "-Infinity", "1e999", "much")) {
+            for (name in listOf("left", "total", "spent", "cap")) {
+                for (percent in listOf(42.0, 100.0)) {
+                    val message = withCredits("claude", """{"$name": ${amount(value)}}""", limit(10080, percent))
+                    assertThrows("$name $value $percent", JSONException::class.java) { merge(null, message) }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun savedCreditsThatCannotBeReadLoseOnlyTheirLine() {
+        val codex = withCredits("codex", """{"left": ${amount("1250", "credits")}}""")
+        for (left in listOf("""{"value": "34.94"}""", amount("NaN"), amount("much"))) {
+            val saved = withCredits("claude", """{"left": $left}""").dropLast(1) + ", " + codex.drop(1)
+            assertThrows(left, JSONException::class.java) { merge(null, saved) }
+            for (message in listOf(saved, merge(saved, """{"claude": ${failed("login", NOW)}}"""))) {
+                val usages = parse(message)
+                assertNull(left, usages.getValue("claude").creditLine)
+                assertEquals(left, listOf(Limit(10080, 100, null)), usages.getValue("claude").limits)
+                assertEquals(left, "1,250 credits left", usages.getValue("codex").creditLine?.text)
+            }
+        }
+    }
+
+    @Test
+    fun aClaudeBalanceWithATotalHasABar() {
+        val credits = """{"spent": ${amount("65.06")}, "cap": ${amount("200.00")}, "left": ${amount("34.94")}, "total": ${amount("100.00")}}"""
+        assertEquals(CreditLine("65% ($34.94 left of $100.00)", 65), creditLine(withCredits("claude", credits)))
+    }
+
+    @Test
+    fun aClaudeBalanceWithoutATotalHasNoBar() {
+        val credits = """{"spent": ${amount("65.06")}, "cap": ${amount("200.00")}, "left": ${amount("34.94")}}"""
+        assertEquals(CreditLine("$34.94 left"), creditLine(withCredits("claude", credits)))
+    }
+
+    @Test
+    fun aClaudeBalanceThatCouldNotBeReadShowsTheAmountSpent() {
+        val credits = """{"spent": ${amount("65.06")}, "cap": ${amount("200.00")}, "failure": {"kind": "login", "reason": "No answer"}}"""
+        assertEquals(CreditLine("$65.06 spent"), creditLine(withCredits("claude", credits)))
+    }
+
+    @Test
+    fun codexCreditsWithoutACapHaveNoBar() {
+        val credits = """{"left": ${amount("1250", "credits")}}"""
+        assertEquals(CreditLine("1,250 credits left"), creditLine(withCredits("codex", credits)))
+    }
+
+    @Test
+    fun aCodexSpendingCapAddsABar() {
+        val credits = """{"left": ${amount("1250", "credits")}, "spent": ${amount("8000", "credits")}, "cap": ${amount("25000", "credits")}}"""
+        assertEquals(CreditLine("1,250 credits left", 32), creditLine(withCredits("codex", credits)))
+    }
+
+    @Test
+    fun aTotalOrACapOfZeroHasNoBar() {
+        for (spent in listOf("0", "12.34")) {
+            val credits = """{"left": ${amount("1250", "credits")}, "spent": ${amount(spent)}, "cap": ${amount("0")}}"""
+            assertEquals(CreditLine("1,250 credits left"), creditLine(withCredits("codex", credits)))
+        }
+        for (left in listOf("0.00", "34.94")) {
+            val credits = """{"left": ${amount(left)}, "total": ${amount("0.00")}}"""
+            assertEquals(CreditLine("$$left left"), creditLine(withCredits("claude", credits)))
+        }
+    }
+
+    @Test
+    fun theLargestAmountsStillGiveTheRightBar() {
+        val codex = """{"left": ${amount("1", "credits")}, "spent": ${amount("4e307")}, "cap": ${amount("1.6e308")}}"""
+        val claude = """{"left": ${amount("1.2e308")}, "total": ${amount("1.6e308")}}"""
+        assertEquals(25, creditLine(withCredits("codex", codex))?.percent)
+        assertEquals(25, creditLine(withCredits("claude", claude))?.percent)
+    }
+
+    @Test
+    fun creditsWithNothingToShowHaveNoLine() {
+        val spending = """{"spent": ${amount("12.34")}, "cap": ${amount("50")}}"""
+        for (credits in listOf("null", "{}", """{"unlimited": true}""", """{"left": ${amount("0", "credits")}}""", spending)) {
+            assertNull(credits, creditLine(withCredits("codex", credits)))
+        }
+        assertNull(creditLine(withCredits("claude", """{"failure": {"kind": "login", "reason": "No answer"}}""")))
+    }
+
+    @Test
+    fun aCreditLineNeedsAFullLimit() {
+        val credits = """{"left": ${amount("34.94")}}"""
+        assertNull(creditLine(withCredits("claude", credits, "${limit(300, 99.0)}, ${limit(10080, 62.0)}")))
+        assertNull(creditLine(withCredits("claude", credits, "${limit(60, 100.0)}, ${limit(10080, 62.0)}")))
+        assertEquals(CreditLine("$34.94 left"), creditLine(withCredits("claude", credits, "${limit(300, 100.0)}, ${limit(10080, 62.0)}")))
+    }
+
+    @Test
+    fun amountsAreGroupedAndNameTheirUnit() {
+        assertEquals("$1,234.50 left", creditLine(withCredits("claude", """{"left": ${amount("1234.5")}}"""))?.text)
+        assertEquals("34.90 EUR left", creditLine(withCredits("claude", """{"left": ${amount("34.90", "EUR")}}"""))?.text)
+        assertEquals("1,250.5 credits left", creditLine(withCredits("codex", """{"left": ${amount("1250.5000000000", "credits")}}"""))?.text)
+    }
+
+    @Test
+    fun aFailureKeepsTheCreditLineAndAReadingWithoutCreditsEndsIt() {
+        val good = withCredits("claude", """{"left": ${amount("34.94")}}""")
+        val failure = merge(good, """{"claude": ${failed("rate_limited", NOW)}}""")
+        assertEquals(CreditLine("$34.94 left"), creditLine(failure))
+        assertNull(creditLine(merge(failure, """{"claude": ${reading(limit(10080, 100.0))}}""")))
     }
 
     @Test
