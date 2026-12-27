@@ -26,6 +26,15 @@ jobs:
             exit 1
           fi
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
+      - name: Write the Firebase config
+        env:
+          CONFIG: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$CONFIG" ]; then
+            echo "::error::The ANDROID_GOOGLE_SERVICES_JSON secret is not set"
+            exit 1
+          fi
+          echo "$CONFIG" | base64 -d > app/google-services.json
       - name: Build the signed APK
         env:
           ANDROID_UPLOAD_KEYSTORE_PATH: ${{ runner.temp }}/upload.jks

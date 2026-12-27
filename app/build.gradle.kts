@@ -1,5 +1,10 @@
 plugins {
     id("com.android.application") version "9.5.3"
+    id("com.google.gms.google-services") version "4.6.0" apply false
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 val appVersion = providers.gradleProperty("appVersion").getOrElse("0.1.0")
@@ -36,5 +41,6 @@ android {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     testImplementation("junit:junit:4.13.2")
 }

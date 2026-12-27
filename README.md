@@ -10,7 +10,7 @@ To build it, you need JDK 17 and the Android SDK. Set `JAVA_HOME` and `ANDROID_H
 ./gradlew build
 ```
 
-This command builds the app, runs Android lint and runs the unit tests. You need no key and no config file. The APK to install is `app/build/outputs/apk/debug/app-debug.apk`.
+This command builds the app, runs Android lint and runs the unit tests. You need no key and no config file. Without the Firebase config file, the app opens but gets no push ID. The APK to install is `app/build/outputs/apk/debug/app-debug.apk`.
 
 To open the project in Android Studio, use version 2026.2.2 or later.
 
@@ -23,6 +23,25 @@ The same command runs on every pull request, in [`android-ci.yml`](.github/workf
 3. If Android asks, allow the browser to install apps.
 
 A newer version installs over the old one. If the phone has a debug build, uninstall it first, because its signature is different.
+
+### Give the backend the push ID
+
+The backend needs the push ID of your phone to send to it. The phone needs Google Play services.
+
+1. Open the app and tap **Copy**.
+2. If Android asks, allow notifications.
+3. Store the ID in the Secret Manager entry that the backend reads.
+
+If the ID changes later, the app shows the notification **The push ID changed**. Do the same steps again with the new ID. After you reinstall the app, clear its data or move to a new phone, the ID is also new, but no notification appears.
+
+The push ID is a Firebase installation ID. To send to it, use the `fid` field of the message.
+
+### Send a test message
+
+1. Copy the push ID from the app, then go to the home screen of the phone. A test message does not show while the app is open.
+2. In the [Firebase console](https://console.firebase.google.com/), open **Messaging** and make a new notification campaign.
+3. Enter a message text and select **Send test message**.
+4. Paste the push ID and select **Test**. The phone shows the message as a notification from TokenUsage.
 
 ### Release a version
 
@@ -85,3 +104,21 @@ Do this one time, on a Mac with `mise` and `gh`. Every release must use the same
    - `ANDROID_KEY_ALIAS`
    - `ANDROID_KEY_PASSWORD`
    - `ANDROID_UPLOAD_KEYSTORE`
+
+### Store the Firebase config
+
+Do this one time. A release stops with an error if this secret is missing. The config is public in the APK, but it must not be in this repository.
+
+1. In a terminal, open the Terraform folder that creates the Firebase app. Then prepare it.
+
+   ```sh
+   mise exec terraform@1.12.2 -- terraform init
+   ```
+
+2. Store the config in the GitHub secrets. The output is already in base64.
+
+   ```sh
+   mise exec terraform@1.12.2 -- terraform output -raw google_services_json_base64 | gh secret set ANDROID_GOOGLE_SERVICES_JSON -R OlympusLaboratories/TokenUsage
+   ```
+
+3. Open the [secrets page](https://github.com/OlympusLaboratories/TokenUsage/settings/secrets/actions). It must show `ANDROID_GOOGLE_SERVICES_JSON`.
