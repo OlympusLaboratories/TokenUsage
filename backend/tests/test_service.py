@@ -1,8 +1,11 @@
 import json
 import logging
+import subprocess
+import sys
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import pairwise
+from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 
@@ -16,6 +19,19 @@ from tokenusage.reading import Failure, Limit, Reading
 LIMITED = Failure("rate_limited", "Claude limits how often usage can be read")
 REFUSED = Failure("login", "Claude refused the login")
 START = 1_798_344_000
+CHECKS = {"requested_at": 0, "failures": 0, "usage": {}}
+SIGNAL_AT_EVERY_LINE = """
+import runpy, signal, sys
+
+def send(*_):
+    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+        signal.raise_signal(signal.SIGTERM)
+    return send
+
+sys.settrace(send)
+runpy.run_module("tokenusage.service", run_name="__main__")
+sys.settrace(None)
+"""
 
 
 class Killed(BaseException):
@@ -232,6 +248,12 @@ def test_a_stop_during_a_read_keeps_its_numbers_and_starts_no_other_read(backend
     assert len(backend.requests["codex"]) == 1
 
 
+def test_a_stop_signal_at_any_moment_stops_the_service(backend):
+    (backend.folder / "checks.json").write_text("")
+    folder = Path(service.__file__).parents[1]
+    subprocess.run([sys.executable, "-c", SIGNAL_AT_EVERY_LINE], cwd=folder, check=True, timeout=30)
+
+
 def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
     backend.results["claude"] = [None, LIMITED, LIMITED, LIMITED]
     backend.run(3)
@@ -242,7 +264,20 @@ def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
     assert backend.gaps("claude") == [5, 5, 10]
 
 
-@pytest.mark.parametrize("text", ["", "{}"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "{}",
+        "[]",
+        "null",
+        '{"claude": {}, "codex": {}}',
+        '{"claude": null, "codex": []}',
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"requested_at": "now"}}),
+        json.dumps({"claude": CHECKS | {"failures": None}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"usage": []}}),
+    ],
+)
 def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):
     (backend.folder / "checks.json").write_text(text)
     backend.run(1)

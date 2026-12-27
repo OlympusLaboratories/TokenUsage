@@ -6,7 +6,7 @@ import time
 from datetime import UTC, datetime
 from math import ceil
 from pathlib import Path
-from threading import Event
+from select import select
 
 from google.auth.exceptions import GoogleAuthError
 
@@ -22,14 +22,33 @@ REPLACEABLE = {"priority": "normal", "collapse_key": "usage"}
 log = logging.getLogger("tokenusage")
 
 
+class StopSignal:
+    def __init__(self):
+        self.reader, writer = os.pipe()
+        signal.signal(signal.SIGTERM, lambda *_: os.write(writer, b"."))
+
+    def wait(self, seconds):
+        return bool(select([self.reader], [], [], seconds)[0])
+
+    def is_set(self):
+        return self.wait(0)
+
+
+def stored(checks):
+    match checks:
+        case {"requested_at": int() | float() | None, "failures": int(), "usage": dict()}:
+            return checks
+    raise ValueError
+
+
 def load(file):
     never = {"requested_at": 0, "failures": 0, "usage": {}}
     try:
         state = json.loads(file.read_text())
-        return {provider: state[provider] for provider in READERS}
+        return {provider: stored(state[provider]) for provider in READERS}
     except FileNotFoundError:
         return dict.fromkeys(READERS, never)
-    except LookupError, ValueError:
+    except LookupError, TypeError, ValueError:
         log.warning("The stored checks cannot be read")
         return dict.fromkeys(READERS, never | {"requested_at": None})
 
@@ -115,6 +134,4 @@ def run(stopping):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    stopping = Event()
-    signal.signal(signal.SIGTERM, lambda *_: stopping.set())
-    run(stopping)
+    run(StopSignal())

@@ -37,6 +37,11 @@ def test_a_reading_has_every_field_that_has_a_value():
     }
 
 
+def test_an_empty_reset_time_is_left_out():
+    reading = Reading("claude", READ_AT, (Limit(300, 42.0, ""),))
+    assert entry(reading, {}, 1798344300)["limits"] == [{"window_minutes": 300, "percent": 42.0}]
+
+
 def test_unlimited_credits():
     reading = Reading("codex", READ_AT, (WEEK,), Credits(unlimited=True))
     assert entry(reading, {}, 1798344300)["credits"] == {"unlimited": True}

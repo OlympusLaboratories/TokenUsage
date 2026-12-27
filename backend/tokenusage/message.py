@@ -3,7 +3,7 @@ def present(fields):
 
 
 def seconds(time):
-    return time and int(time.timestamp())
+    return int(time.timestamp()) if time else None
 
 
 def failure_fields(failure):
