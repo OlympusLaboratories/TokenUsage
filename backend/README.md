@@ -1,7 +1,8 @@
 # Backend image
 
-An arm64 image with the official `claude` and `codex` programs and a usage reader for each. Each
-program keeps its login on the `/logins` volume, never in the image.
+An arm64 image with the official `claude` and `codex` programs, a usage reader for each, and a service
+that sends the readings to the phone. Each program keeps its login on the `/logins` volume, never in the
+image.
 
 ## Build and start
 
@@ -10,9 +11,16 @@ docker build --platform linux/arm64 -t tokenusage-backend backend
 docker run -d --name tokenusage-logins --init -v tokenusage-logins:/logins tokenusage-backend sleep infinity
 ```
 
-Docker copies the two login folders into a new named volume. Any other kind of volume starts
-empty, so create `/logins/claude` and `/logins/codex` on it, owned by user 1000. Codex does not
-start when its folder is missing.
+Docker copies the two login folders and `/logins/state` into a new named volume. Any other kind of
+volume starts empty, so create `/logins/claude`, `/logins/codex` and `/logins/state` on it, owned by user
+1000. Codex does not start when its folder is missing, and neither does the service without
+`/logins/state`.
+
+A named volume from an older image has no `/logins/state`. Add it once:
+
+```sh
+docker exec -u root tokenusage-logins install -d -m 700 -o tokenusage -g tokenusage /logins/state
+```
 
 ## Sign in
 
@@ -38,9 +46,71 @@ Sign in inside the container. Never copy a login file from another machine.
    docker exec tokenusage-logins claude auth status --text
    ```
 
+## Run the service
+
+The service reads both usages about every 5 minutes. After each round it sends one
+[message](../docs/push-message.md) with both providers to the phone.
+
+1. Make the folder `~/tokenusage-secrets`, outside this repository. Put two files in it that user 1000 can
+   read:
+   - `key.json`: the JSON key of a Google service account that can send messages in the Firebase project
+   - `push-id`: the push ID that the app shows
+2. [Sign in](#sign-in) to both providers.
+3. Start the service.
+
+   ```sh
+   docker run -d --name tokenusage --init -v tokenusage-logins:/logins \
+     -v ~/tokenusage-secrets:/secrets:ro \
+     -e FIREBASE_KEY_FILE=/secrets/key.json -e PUSH_ID_FILE=/secrets/push-id \
+     tokenusage-backend python -m tokenusage.service
+   ```
+
+4. Read the log. Each round shows one line for each provider, then `Message sent`.
+
+   ```sh
+   docker logs -f tokenusage
+   ```
+
+**While the service runs, never start a reader by hand or a second copy of the service.** The service does
+not know about those reads, so a provider can be asked twice within 5 minutes.
+
+To stop the service, give it time to finish a read. A forced stop can lose the Codex login.
+
+```sh
+docker stop -t 210 tokenusage
+```
+
+### Settings
+
+| Variable | Value |
+|---|---|
+| `FIREBASE_KEY_FILE` | The path of the sending key. The Firebase project is the project of this key. |
+| `PUSH_ID_FILE` | The path of the file with the push ID |
+| `STATE_DIR` | The folder for the stored state. The image sets it to `/logins/state`. |
+
+The service reads both files again in every round, so a new key or push ID needs no restart. It does not
+start when a variable is missing.
+
+### When the service reads
+
+- **After a good read**, the next read is 5 minutes after the end of the round.
+- **After a failed read**, the provider waits 5, then 10, then 15 minutes. A longer `Retry-After` wins,
+  rounded up to a multiple of 5 minutes. A good read returns to 5 minutes. The other provider is not
+  affected.
+- **After a `login` failure**, the provider waits 5 minutes. The number of earlier failures stays the same.
+- **When only the credits fail**, the read is a good read. A `Retry-After` for the credits is not used.
+- **While a provider waits**, every message still has its last numbers, the reason and the next try.
+- **When Google refuses a message**, the log shows `Message not sent` with the reason. The service does not
+  send that message again. The next round sends newer numbers.
+- **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
+  was killed during a read, or if it cannot read its state.
+
+`checks.json` in `STATE_DIR` holds the time of the last request, the number of failures and the last numbers
+of each provider. When the service cannot write this file, it stops before it reads.
+
 ## Read the usage
 
-Read each usage at most once every 5 minutes.
+Do this only while the service does not run. Read each usage at most once every 5 minutes.
 
 Claude:
 
@@ -157,7 +227,7 @@ pytest
 ```
 
 [`backend-ci.yml`](../.github/workflows/backend-ci.yml) runs the same checks on every pull request that
-changes `backend/`. The tests need no login.
+changes `backend/`. The tests need no login and no key.
 
 ## What was measured
 

@@ -4,7 +4,8 @@ version = "0.1.0"
 requires-python = ">=3.14"
 
 [dependency-groups]
-dev = ["pytest==9.2.0", "ruff==0.17.8"]
+service = ["google-auth[requests]==2.63.7"]
+dev = [{ include-group = "service" }, "pytest==9.2.0", "ruff==0.17.8"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
