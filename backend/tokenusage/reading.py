@@ -30,6 +30,7 @@ class Credits:
     cap: Amount | None = None
     left: Amount | None = None
     total: Amount | None = None
+    unlimited: bool = False
     failure: Failure | None = None
 
 
