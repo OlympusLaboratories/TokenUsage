@@ -51,10 +51,12 @@ Sign in inside the container. Never copy a login file from another machine.
 The service reads both usages about every 5 minutes. After each round it sends one
 [message](../docs/push-message.md) with both providers to the phone.
 
-1. Make the folder `~/tokenusage-secrets`, outside this repository. Put two files in it that user 1000 can
+1. Make the folder `~/tokenusage-secrets`, outside this repository. Put four files in it that user 1000 can
    read:
    - `key.json`: the JSON key of a Google service account that can send messages in the Firebase project
    - `push-id`: the push ID that the app shows
+   - `telegram-token`: the token of the Telegram bot that [reports a fault](#when-something-is-broken)
+   - `telegram-chat-id`: the ID of the chat that gets the reports
 2. [Sign in](#sign-in) to both providers.
 3. Start the service.
 
@@ -62,6 +64,7 @@ The service reads both usages about every 5 minutes. After each round it sends o
    docker run -d --name tokenusage --init -v tokenusage-logins:/logins \
      -v ~/tokenusage-secrets:/secrets:ro \
      -e FIREBASE_KEY_FILE=/secrets/key.json -e PUSH_ID_FILE=/secrets/push-id \
+     -e TELEGRAM_TOKEN_FILE=/secrets/telegram-token -e TELEGRAM_CHAT_ID_FILE=/secrets/telegram-chat-id \
      tokenusage-backend python -m tokenusage.service
    ```
 
@@ -86,10 +89,12 @@ docker stop -t 210 tokenusage
 |---|---|
 | `FIREBASE_KEY_FILE` | The path of the sending key. The Firebase project is the project of this key. |
 | `PUSH_ID_FILE` | The path of the file with the push ID |
+| `TELEGRAM_TOKEN_FILE` | The path of the file with the bot token |
+| `TELEGRAM_CHAT_ID_FILE` | The path of the file with the chat ID |
 | `STATE_DIR` | The folder for the stored state. The image sets it to `/logins/state`. |
 
-The service reads both files again in every round, so a new key or push ID needs no restart. It does not
-start when a variable is missing.
+The service reads a file again each time it needs it, so a new key, push ID, token or chat ID needs no
+restart. It does not start when a variable is missing.
 
 ### When the service reads
 
@@ -101,12 +106,35 @@ start when a variable is missing.
 - **When only the credits fail**, the read is a good read. A `Retry-After` for the credits is not used.
 - **While a provider waits**, every message still has its last numbers, the reason and the next try.
 - **When Google refuses a message**, the log shows `Message not sent` with the reason. The service does not
-  send that message again. The next round sends newer numbers.
+  send that message again. The next round sends newer numbers, unless Google
+  [rejected the push ID](#when-something-is-broken).
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
 
 `checks.json` in `STATE_DIR` holds the time of the last request, the number of failures and the last numbers
 of each provider. When the service cannot write this file, it stops before it reads.
+
+### When something is broken
+
+The service sends a Telegram message for each of these faults:
+
+| The message says | What to do |
+|---|---|
+| Google rejected the push ID | Copy the push ID from the app and store it. Until the ID changes, the service sends nothing to the phone. It never sends to the rejected ID again. |
+| Google rejected the sending key | Store a key that works, and check that its account can send messages in the Firebase project. With `SENDER_ID_MISMATCH`, the push ID and the key belong to different Firebase projects. |
+| Claude or Codex has no login, or refused it | [Sign in](#sign-in) again |
+
+- **While a fault remains**, the message comes again after an hour, not sooner. A restart does not repeat it.
+- **After the repair**, one message says that it works again. For the push ID and the key, that is when Google
+  accepts a message. For a login, it is after the next good read.
+- **A rate limit or an outage** sends no Telegram message, and does not count as a repair.
+- **When Telegram does not accept a message**, the log shows `Telegram message not sent`. The service tries
+  again in the next round.
+
+`faults.json` in `STATE_DIR` holds the time of the last message for each fault, and a SHA-256 hash of the
+rejected push ID. When the service cannot read this file, it starts with no known fault.
+
+To send to a rejected push ID again, stop the service, delete `faults.json` and start the service.
 
 ## Read the usage
 

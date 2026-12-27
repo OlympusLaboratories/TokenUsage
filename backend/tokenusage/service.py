@@ -10,9 +10,11 @@ from select import select
 
 from google.auth.exceptions import GoogleAuthError
 
-from tokenusage import claude, codex, push
+from tokenusage import claude, codex
+from tokenusage.faults import Faults
 from tokenusage.message import entry
 from tokenusage.reading import Failure, Reading
+from tokenusage.state import save
 
 READERS = {"claude": claude.read, "codex": codex.read}
 CHECK_SECONDS = 5 * 60
@@ -51,18 +53,6 @@ def load(file):
     except LookupError, TypeError, ValueError:
         log.warning("The stored checks cannot be read")
         return dict.fromkeys(READERS, never | {"requested_at": None})
-
-
-def save(file, state):
-    new = file.with_suffix(".new")
-    with new.open("w") as out:
-        json.dump(state, out)
-        out.flush()
-        os.fsync(out.fileno())
-    new.replace(file)
-    folder = os.open(file.parent, os.O_RDONLY)
-    os.fsync(folder)
-    os.close(folder)
 
 
 def first_wait(state):
@@ -112,6 +102,8 @@ def run(stopping):
     folder, *push_files = (
         os.environ[name] for name in ("STATE_DIR", "FIREBASE_KEY_FILE", "PUSH_ID_FILE")
     )
+    telegram_files = os.environ["TELEGRAM_TOKEN_FILE"], os.environ["TELEGRAM_CHAT_ID_FILE"]
+    faults = Faults(Path(folder, "faults.json"), push_files, telegram_files)
     file = Path(folder, "checks.json")
     state = load(file)
     wait = first_wait(state)
@@ -125,10 +117,11 @@ def run(stopping):
                 log.info("%s: not checked, because it is backing off", provider)
         usage = {provider: checks["usage"] for provider, checks in state.items()}
         try:
-            push.send(*push_files, {"usage": json.dumps(usage)}, REPLACEABLE)
+            faults.push({"usage": json.dumps(usage)}, REPLACEABLE)
             log.info("Message sent")
         except (OSError, ValueError, GoogleAuthError) as error:
             log.warning("Message not sent: %s: %s", type(error).__name__, error)
+        faults.check_logins(usage)
         wait = CHECK_SECONDS
 
 

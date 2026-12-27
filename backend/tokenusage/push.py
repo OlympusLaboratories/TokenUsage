@@ -1,5 +1,4 @@
 from functools import partial
-from pathlib import Path
 
 import requests
 from google.auth.transport.requests import Request
@@ -10,8 +9,7 @@ SCOPES = ("https://www.googleapis.com/auth/firebase.messaging",)
 ANSWER_SECONDS = 20
 
 
-def send(key_file, push_id_file, data, android):
-    push_id = Path(push_id_file).read_text().strip()
+def send(key_file, push_id, data, android):
     credentials = Credentials.from_service_account_file(key_file, scopes=SCOPES)
     credentials.refresh(partial(Request(), timeout=ANSWER_SECONDS))
     answer = requests.post(

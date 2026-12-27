@@ -13,13 +13,15 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
-from tokenusage import push, service
+from tokenusage import faults, push, service, telegram
 from tokenusage.reading import Failure, Limit, Reading
 
 LIMITED = Failure("rate_limited", "Claude limits how often usage can be read")
 REFUSED = Failure("login", "Claude refused the login")
 START = 1_798_344_000
 CHECKS = {"requested_at": 0, "failures": 0, "usage": {}}
+DOWN = Failure("unavailable", "Claude did not answer")
+BAD_KEY = {"error": "invalid_grant", "error_description": "Invalid JWT Signature."}
 SIGNAL_AT_EVERY_LINE = """
 import runpy, signal, sys
 
@@ -46,6 +48,10 @@ class Backend:
         self.delays = {"claude": [], "codex": []}
         self.messages = []
         self.status = 200
+        self.code = None
+        self.sign_in = 200, {"access_token": "access", "expires_in": 3600}
+        self.telegrams = []
+        self.telegram_status = 200
         self.rounds = 0
         self.stopped = False
 
@@ -97,16 +103,23 @@ def backend(tmp_path, monkeypatch, private_key):
     class Google(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            answer = {"access_token": "access", "expires_in": 3600}
-            status = 200
-            if self.path != "/token":
+            status, answer = backend.sign_in
+            if self.path == "/botbot-token/sendMessage":
+                message = json.loads(body)
+                assert message["chat_id"] == "chat"
+                status, answer = backend.telegram_status, {}
+                if status == 200:
+                    backend.telegrams.append(message["text"])
+            elif self.path != "/token":
                 assert self.path == "/v1/projects/example/messages:send"
                 assert self.headers["Authorization"] == "Bearer access"
                 backend.messages.append(json.loads(body)["message"])
                 answer, status = {}, backend.status
+                if backend.code:
+                    answer = {"error": {"details": [{"@type": "x"}, {"errorCode": backend.code}]}}
             self.send_response(status)
             self.end_headers()
-            self.wfile.write(json.dumps(answer).encode())
+            self.wfile.write(answer if isinstance(answer, bytes) else json.dumps(answer).encode())
 
         def log_message(self, *_):
             pass
@@ -123,11 +136,17 @@ def backend(tmp_path, monkeypatch, private_key):
     }
     (tmp_path / "key.json").write_text(json.dumps(key))
     (tmp_path / "push-id").write_text("phone\n")
+    (tmp_path / "telegram-token").write_text("bot-token\n")
+    (tmp_path / "telegram-chat-id").write_text("chat\n")
     monkeypatch.setenv("STATE_DIR", str(tmp_path))
     monkeypatch.setenv("FIREBASE_KEY_FILE", str(tmp_path / "key.json"))
     monkeypatch.setenv("PUSH_ID_FILE", str(tmp_path / "push-id"))
+    monkeypatch.setenv("TELEGRAM_TOKEN_FILE", str(tmp_path / "telegram-token"))
+    monkeypatch.setenv("TELEGRAM_CHAT_ID_FILE", str(tmp_path / "telegram-chat-id"))
     monkeypatch.setattr(push, "API", f"{address}/v1")
+    monkeypatch.setattr(telegram, "API", address)
     monkeypatch.setattr(service, "time", SimpleNamespace(time=backend.time))
+    monkeypatch.setattr(faults, "time", SimpleNamespace(time=backend.time))
     monkeypatch.setattr(
         service, "READERS", {provider: backend.reader(provider) for provider in backend.requests}
     )
@@ -298,7 +317,16 @@ def test_no_read_without_a_place_for_the_state(backend, monkeypatch):
     assert not backend.requests["claude"]
 
 
-@pytest.mark.parametrize("name", ["STATE_DIR", "FIREBASE_KEY_FILE", "PUSH_ID_FILE"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "STATE_DIR",
+        "FIREBASE_KEY_FILE",
+        "PUSH_ID_FILE",
+        "TELEGRAM_TOKEN_FILE",
+        "TELEGRAM_CHAT_ID_FILE",
+    ],
+)
 def test_no_read_without_a_setting(backend, monkeypatch, name):
     monkeypatch.delenv(name)
     with pytest.raises(KeyError):
@@ -326,3 +354,192 @@ def test_a_missing_file_does_not_stop_the_checks(backend, name):
     file.write_text(text)
     backend.run(1)
     assert len(backend.messages) == 1
+
+
+def reject_push_id(backend):
+    backend.status, backend.code = 404, "UNREGISTERED"
+
+
+def reject_key(backend):
+    backend.sign_in = 400, BAD_KEY
+
+
+def refuse_key(backend):
+    backend.status, backend.code = 403, "SENDER_ID_MISMATCH"
+
+
+def damage_key(backend):
+    (backend.folder / "key.json").write_text("not a key")
+
+
+def refuse_logins(backend):
+    backend.results["claude"] = [REFUSED] * 14
+
+
+def repair(backend, key):
+    backend.status, backend.code = 200, None
+    backend.sign_in = 200, {"access_token": "access", "expires_in": 3600}
+    (backend.folder / "key.json").write_text(key)
+    (backend.folder / "push-id").write_text("new-phone")
+
+
+@pytest.mark.parametrize(
+    ("fault", "broken", "works"),
+    [
+        (reject_push_id, "Google rejected the push ID.", "Google accepts the push ID again."),
+        (reject_key, "Google rejected the sending key.", "Google accepts the sending key again."),
+        (
+            refuse_key,
+            "Google rejected the sending key (SENDER_ID_MISMATCH).",
+            "Google accepts the sending key again.",
+        ),
+        (damage_key, "Google rejected the sending key.", "Google accepts the sending key again."),
+        (refuse_logins, "Claude refused the login.", "The Claude login works again."),
+    ],
+)
+def test_a_fault_is_told_once_then_hourly_then_its_repair(backend, fault, broken, works):
+    key = (backend.folder / "key.json").read_text()
+    fault(backend)
+    backend.run(6)
+    backend.now -= 300
+    backend.run(6)
+    assert len(backend.telegrams) == 1
+    backend.run(2)
+    assert len(backend.telegrams) == 2
+    assert all(text.startswith(f"🔴 TokenUsage: {broken}") for text in backend.telegrams)
+    repair(backend, key)
+    backend.run(3)
+    assert backend.telegrams[2:] == [f"🟢 TokenUsage: {works}"]
+
+
+def test_nothing_goes_to_a_rejected_id_until_it_changes(backend):
+    reject_push_id(backend)
+    backend.run(3)
+    backend.status, backend.code = 200, None
+    backend.run(3)
+    assert [message["fid"] for message in backend.messages] == ["phone"]
+    assert len(backend.requests["claude"]) == 6
+    (backend.folder / "push-id").write_text("new-phone")
+    backend.run(2)
+    assert [message["fid"] for message in backend.messages] == ["phone", "new-phone", "new-phone"]
+    assert "phone" not in (backend.folder / "faults.json").read_text()
+
+
+def test_a_second_rejected_id_is_told_at_once(backend):
+    reject_push_id(backend)
+    backend.run(2)
+    (backend.folder / "push-id").write_text("new-phone")
+    backend.run(2)
+    assert [message["fid"] for message in backend.messages] == ["phone", "new-phone"]
+    assert len(backend.telegrams) == 2
+
+
+def test_only_a_good_read_ends_a_login_fault(backend):
+    backend.results["claude"] = [REFUSED, LIMITED, DOWN, None]
+    backend.run(4)
+    assert len(backend.telegrams) == 1
+    backend.run(2)
+    assert backend.telegrams[1:] == ["🟢 TokenUsage: The Claude login works again."]
+
+
+@pytest.mark.parametrize("fault", [reject_push_id, reject_key])
+def test_an_outage_does_not_end_a_push_fault(backend, fault):
+    fault(backend)
+    backend.run(1)
+    (backend.folder / "push-id").write_text("new-phone")
+    backend.sign_in = 200, {"access_token": "access", "expires_in": 3600}
+    backend.status, backend.code = 500, None
+    backend.run(2)
+    assert len(backend.telegrams) == 1
+    backend.status = 200
+    backend.run(1)
+    assert len(backend.telegrams) == 2
+
+
+@pytest.mark.parametrize("failure", [LIMITED, DOWN])
+def test_a_provider_that_only_fails_sends_no_telegram(backend, failure):
+    backend.results["claude"] = [failure] * 3
+    backend.run(4)
+    assert not backend.telegrams
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(400, "INVALID_ARGUMENT"), (404, None), (429, "QUOTA_EXCEEDED"), (500, "INTERNAL")],
+)
+def test_other_refusals_send_no_telegram_and_do_not_stop_the_messages(backend, status, code):
+    backend.status, backend.code = status, code
+    backend.run(3)
+    assert len(backend.messages) == 3
+    assert not backend.telegrams
+
+
+def test_a_sign_in_that_is_down_is_not_a_rejected_key(backend):
+    backend.sign_in = 502, b"<html>Bad Gateway</html>"
+    backend.run(2)
+    assert not backend.telegrams
+    assert not backend.messages
+
+
+def test_a_report_is_tried_again_until_telegram_accepts_it(backend, caplog):
+    caplog.set_level(logging.INFO)
+    backend.telegram_status = 429
+    reject_push_id(backend)
+    backend.run(2)
+    assert "Telegram answered HTTP 429" in caplog.text
+    backend.telegram_status = 200
+    backend.run(2)
+    assert len(backend.telegrams) == 1
+    backend.telegram_status = 500
+    repair(backend, (backend.folder / "key.json").read_text())
+    backend.run(2)
+    backend.telegram_status = 200
+    backend.run(2)
+    assert backend.telegrams[1:] == ["🟢 TokenUsage: Google accepts the push ID again."]
+
+
+def test_a_fault_that_was_never_told_ends_without_a_message(backend):
+    backend.telegram_status = 500
+    backend.results["claude"] = [REFUSED]
+    backend.run(1)
+    backend.telegram_status = 200
+    backend.run(2)
+    assert not backend.telegrams
+
+
+def test_an_unreachable_telegram_leaks_nothing_and_stops_nothing(backend, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(telegram, "API", "http://127.0.0.1:1")
+    reject_push_id(backend)
+    backend.run(2)
+    assert len(backend.requests["claude"]) == 2
+    assert "Telegram message not sent: ConnectionError" in caplog.text
+    for secret in ("bot-token", "chat", "phone"):
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("name", ["telegram-token", "telegram-chat-id"])
+def test_a_missing_telegram_file_does_not_stop_the_checks(backend, name):
+    (backend.folder / name).unlink()
+    refuse_logins(backend)
+    backend.run(2)
+    assert len(backend.messages) == 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "[]",
+        "{}",
+        '{"told_at": [], "rejected_push_id": null}',
+        '{"told_at": {"key": "now"}, "rejected_push_id": null}',
+        '{"told_at": {}, "rejected_push_id": 1}',
+    ],
+)
+def test_unreadable_faults_count_as_no_fault(backend, text):
+    (backend.folder / "faults.json").write_text(text)
+    refuse_logins(backend)
+    backend.run(2)
+    assert len(backend.messages) == 2
+    assert len(backend.telegrams) == 1
