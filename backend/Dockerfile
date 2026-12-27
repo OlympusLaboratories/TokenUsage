@@ -8,12 +8,15 @@ RUN tar -xzOf /tmp/codex.tar.gz codex-aarch64-unknown-linux-musl > /programs/cod
 
 FROM python:3.14-slim-trixie
 COPY --from=programs /programs/ /usr/local/bin/
+COPY pyproject.toml /tmp/
+RUN pip install --no-cache-dir --group /tmp/pyproject.toml:service
 RUN useradd --uid 1000 --create-home tokenusage \
-    && install -d -m 700 -o tokenusage -g tokenusage /logins/claude /logins/codex \
+    && install -d -m 700 -o tokenusage -g tokenusage /logins/claude /logins/codex /logins/state \
     && mkdir /etc/codex \
     && echo 'cli_auth_credentials_store = "file"' > /etc/codex/config.toml
 ENV CLAUDE_CONFIG_DIR=/logins/claude \
     CODEX_HOME=/logins/codex \
+    STATE_DIR=/logins/state \
     DISABLE_AUTOUPDATER=1
 USER tokenusage
 WORKDIR /home/tokenusage

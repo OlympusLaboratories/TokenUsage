@@ -1,0 +1,328 @@
+import json
+import logging
+import subprocess
+import sys
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from itertools import pairwise
+from pathlib import Path
+from threading import Thread
+from types import SimpleNamespace
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+
+from tokenusage import push, service
+from tokenusage.reading import Failure, Limit, Reading
+
+LIMITED = Failure("rate_limited", "Claude limits how often usage can be read")
+REFUSED = Failure("login", "Claude refused the login")
+START = 1_798_344_000
+CHECKS = {"requested_at": 0, "failures": 0, "usage": {}}
+SIGNAL_AT_EVERY_LINE = """
+import runpy, signal, sys
+
+def send(*_):
+    if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+        signal.raise_signal(signal.SIGTERM)
+    return send
+
+sys.settrace(send)
+runpy.run_module("tokenusage.service", run_name="__main__")
+sys.settrace(None)
+"""
+
+
+class Killed(BaseException):
+    pass
+
+
+class Backend:
+    def __init__(self):
+        self.now = START
+        self.requests = {"claude": [], "codex": []}
+        self.results = {"claude": [], "codex": []}
+        self.delays = {"claude": [], "codex": []}
+        self.messages = []
+        self.status = 200
+        self.rounds = 0
+        self.stopped = False
+
+    def time(self):
+        return self.now
+
+    def wait(self, seconds):
+        self.now += seconds
+        self.rounds -= 1
+        return self.rounds < 0
+
+    def is_set(self):
+        return self.stopped
+
+    def reader(self, provider):
+        def read():
+            self.now += self.delays[provider].pop(0) if self.delays[provider] else 0
+            self.requests[provider].append(self.now)
+            result = self.results[provider].pop(0) if self.results[provider] else None
+            self.stopped = result == "stop"
+            result = None if self.stopped else result
+            if isinstance(result, BaseException):
+                raise result
+            read_at = datetime.fromtimestamp(self.now, UTC)
+            self.now += 3
+            limits = () if result else (Limit(10080, float(len(self.requests[provider])), None),)
+            return Reading(provider, read_at, limits, failure=result)
+
+        return read
+
+    def run(self, rounds):
+        self.rounds = rounds
+        service.run(self)
+
+    def gaps(self, provider):
+        return [round((b - a) / 60) for a, b in pairwise(self.requests[provider])]
+
+
+@pytest.fixture(scope="session")
+def private_key():
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
+
+
+@pytest.fixture
+def backend(tmp_path, monkeypatch, private_key):
+    backend = Backend()
+
+    class Google(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            answer = {"access_token": "access", "expires_in": 3600}
+            status = 200
+            if self.path != "/token":
+                assert self.path == "/v1/projects/example/messages:send"
+                assert self.headers["Authorization"] == "Bearer access"
+                backend.messages.append(json.loads(body)["message"])
+                answer, status = {}, backend.status
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(json.dumps(answer).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Google)
+    Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    key = {
+        "type": "service_account",
+        "project_id": "example",
+        "private_key": private_key,
+        "client_email": "sender@example.com",
+        "token_uri": f"{address}/token",
+    }
+    (tmp_path / "key.json").write_text(json.dumps(key))
+    (tmp_path / "push-id").write_text("phone\n")
+    monkeypatch.setenv("STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("FIREBASE_KEY_FILE", str(tmp_path / "key.json"))
+    monkeypatch.setenv("PUSH_ID_FILE", str(tmp_path / "push-id"))
+    monkeypatch.setattr(push, "API", f"{address}/v1")
+    monkeypatch.setattr(service, "time", SimpleNamespace(time=backend.time))
+    monkeypatch.setattr(
+        service, "READERS", {provider: backend.reader(provider) for provider in backend.requests}
+    )
+    backend.folder = tmp_path
+    yield backend
+    server.shutdown()
+    server.server_close()
+
+
+def usages(backend):
+    return [json.loads(message["data"]["usage"]) for message in backend.messages]
+
+
+def test_a_healthy_backend_checks_both_and_sends_one_message_each_round(backend, caplog):
+    caplog.set_level(logging.INFO)
+    backend.run(3)
+    for provider in ("claude", "codex"):
+        assert caplog.messages.count(f"{provider}: read. Next check in 5 minutes") == 3
+    assert backend.gaps("claude") == backend.gaps("codex") == [5, 5]
+    assert [usage["claude"]["limits"][0]["percent"] for usage in usages(backend)] == [1, 2, 3]
+    message = backend.messages[0]
+    assert message["fid"] == "phone"
+    assert message["android"] == {"priority": "normal", "collapse_key": "usage"}
+    assert message.keys() == {"fid", "data", "android"}
+    assert message["data"].keys() == {"usage"}
+    assert usages(backend)[0] == {
+        "claude": {
+            "read_at": START,
+            "limits": [{"window_minutes": 10080, "percent": 1.0}],
+            "next_try_at": START + 303,
+        },
+        "codex": {
+            "read_at": START + 3,
+            "limits": [{"window_minutes": 10080, "percent": 1.0}],
+            "next_try_at": START + 306,
+        },
+    }
+
+
+def test_a_slow_start_of_a_read_never_brings_two_requests_closer(backend):
+    backend.delays = {"claude": [120, 0, 120, 0], "codex": [0, 60, 0, 0]}
+    backend.run(4)
+    for times in backend.requests.values():
+        assert all(after - before >= 300 for before, after in pairwise(times))
+
+
+@pytest.mark.parametrize(("failing", "healthy"), [("claude", "codex"), ("codex", "claude")])
+def test_failures_wait_5_10_and_15_minutes_until_a_success(backend, failing, healthy):
+    backend.results[failing] = [LIMITED] * 5 + [None, LIMITED]
+    backend.run(15)
+    assert backend.gaps(failing) == [5, 10, 15, 15, 15, 5, 5]
+    assert backend.gaps(healthy) == [5] * 14
+    assert len(backend.messages) == 15
+
+
+def test_a_backing_off_provider_keeps_its_numbers_in_every_message(backend):
+    backend.results["claude"] = [None, LIMITED, LIMITED]
+    backend.run(4)
+    good, *_, failed, waiting = (usage["claude"] for usage in usages(backend))
+    assert failed == waiting
+    assert failed == good | {
+        "failure": {"kind": "rate_limited", "reason": LIMITED.reason},
+        "next_try_at": backend.requests["claude"][2] + 3 + 600,
+    }
+
+
+@pytest.mark.parametrize(("retry_after", "minutes"), [(0, 5), (60, 5), (301, 10), (3600, 60)])
+def test_a_longer_retry_after_wins(backend, retry_after, minutes):
+    backend.results["claude"] = [Failure("rate_limited", LIMITED.reason, retry_after)]
+    backend.run(14)
+    first, second, *_ = backend.requests["claude"]
+    assert 0 <= second - first - minutes * 60 < 100
+    assert second - first >= retry_after
+
+
+def test_a_login_failure_waits_5_minutes_and_keeps_the_count(backend):
+    backend.results["claude"] = [REFUSED, REFUSED, LIMITED, LIMITED, REFUSED, LIMITED]
+    backend.run(12)
+    assert backend.gaps("claude")[:6] == [5, 5, 5, 10, 5, 15]
+
+
+def test_a_reader_that_stops_does_not_stop_the_other(backend):
+    backend.results["claude"] = [RuntimeError("bug")]
+    backend.run(2)
+    failure = usages(backend)[0]["claude"]["failure"]
+    assert failure == {"kind": "unavailable", "reason": "Claude could not be read"}
+    assert backend.gaps("claude") == backend.gaps("codex") == [5]
+
+
+@pytest.mark.parametrize("away", [0, 100, 299, 5000])
+def test_a_restart_does_not_read_early(backend, away):
+    backend.run(1)
+    backend.now += away - 300
+    stopped = backend.now
+    backend.run(1)
+    for times in backend.requests.values():
+        assert times[1] - times[0] >= 300
+    assert backend.requests["claude"][1] - stopped <= 300
+
+
+def test_a_restart_in_the_middle_of_a_read_waits_from_the_start(backend):
+    backend.delays["claude"] = [120]
+    backend.results["claude"] = [Killed()]
+    with pytest.raises(Killed):
+        backend.run(1)
+    backend.run(1)
+    assert backend.gaps("claude") == [5]
+    assert len(backend.requests["codex"]) == 1
+
+
+def test_a_stop_during_a_read_keeps_its_numbers_and_starts_no_other_read(backend):
+    backend.results["claude"] = ["stop"]
+    backend.run(1)
+    assert not backend.requests["codex"]
+    backend.stopped = False
+    backend.run(1)
+    assert backend.gaps("claude") == [5]
+    assert len(backend.requests["codex"]) == 1
+
+
+def test_a_stop_signal_at_any_moment_stops_the_service(backend):
+    (backend.folder / "checks.json").write_text("")
+    folder = Path(service.__file__).parents[1]
+    subprocess.run([sys.executable, "-c", SIGNAL_AT_EVERY_LINE], cwd=folder, check=True, timeout=30)
+
+
+def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
+    backend.results["claude"] = [None, LIMITED, LIMITED, LIMITED]
+    backend.run(3)
+    before = usages(backend)[-1]["claude"]
+    backend.now -= 300
+    backend.run(4)
+    assert usages(backend)[3]["claude"] == before
+    assert backend.gaps("claude") == [5, 5, 10]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "{}",
+        "[]",
+        "null",
+        '{"claude": {}, "codex": {}}',
+        '{"claude": null, "codex": []}',
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"requested_at": "now"}}),
+        json.dumps({"claude": CHECKS | {"failures": None}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"usage": []}}),
+    ],
+)
+def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):
+    (backend.folder / "checks.json").write_text(text)
+    backend.run(1)
+    assert backend.requests["claude"] == [START + 300]
+
+
+def test_a_clock_that_went_back_waits_5_minutes_at_most(backend):
+    backend.run(1)
+    backend.now = START - 86400
+    backend.run(1)
+    assert backend.requests["claude"][1] == START - 86400 + 300
+
+
+def test_no_read_without_a_place_for_the_state(backend, monkeypatch):
+    monkeypatch.setenv("STATE_DIR", str(backend.folder / "missing"))
+    with pytest.raises(FileNotFoundError):
+        backend.run(1)
+    assert not backend.requests["claude"]
+
+
+@pytest.mark.parametrize("name", ["STATE_DIR", "FIREBASE_KEY_FILE", "PUSH_ID_FILE"])
+def test_no_read_without_a_setting(backend, monkeypatch, name):
+    monkeypatch.delenv(name)
+    with pytest.raises(KeyError):
+        backend.run(1)
+    assert not backend.requests["claude"]
+
+
+@pytest.mark.parametrize("status", [401, 404, 500])
+def test_a_refused_message_is_sent_once_and_the_checks_go_on(backend, status, caplog):
+    backend.status = status
+    backend.run(2)
+    assert len(backend.messages) == 2
+    assert f"Google answered HTTP {status}" in caplog.text
+    assert "phone" not in caplog.text
+
+
+@pytest.mark.parametrize("name", ["key.json", "push-id"])
+def test_a_missing_file_does_not_stop_the_checks(backend, name):
+    file = backend.folder / name
+    text = file.read_text()
+    file.unlink()
+    backend.run(2)
+    assert not backend.messages
+    assert backend.gaps("claude") == [5]
+    file.write_text(text)
+    backend.run(1)
+    assert len(backend.messages) == 1
