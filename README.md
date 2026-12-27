@@ -52,6 +52,14 @@ The widget shows **No reading yet** until the first message arrives. After that,
 
 [`docs/push-message.md`](docs/push-message.md) defines the message that fills the widget.
 
+### Get an alert at 90%
+
+An alert tells you that a limit reached 90%. The phone shows it as a notification such as **Claude 5-hour limit: 90% used**, with the reset time below it. You do not need the widget for this, and the app can be closed. Credits never cause an alert.
+
+- The app must be allowed to show notifications. Android 13 and later ask when you tap **Copy** in the app.
+- To mute only these alerts, turn off **Limit alerts** in the notification settings of the app.
+- After you use **Force stop** on the app, no message arrives until you open the app again.
+
 ### Send test readings
 
 [`send_test_messages.py`](tools/send_test_messages.py) sends six test messages and tells you what the widget must show after each one. You need Python 3.9 or later, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and an account that can send messages in the Firebase project. The account also needs the permission `serviceusage.services.use` in that project, which the role **Service Usage Consumer** contains.
@@ -74,6 +82,26 @@ The widget shows **No reading yet** until the first message arrives. After that,
 6. Press Enter to send a message, and compare the widget with the text in the terminal. Do this for each of the six messages.
 
 The test numbers stay on the widget until the next real reading arrives.
+
+### Send a test alert
+
+[`send_test_alert.py`](tools/send_test_alert.py) sends one alert for the Claude 5-hour limit. It needs the same tools and account as the [test readings](#send-test-readings), and does not change the widget.
+
+1. Open the app, tap **Copy**, and allow notifications if Android asks.
+2. Swipe the app away from the recent apps. Do not use **Force stop**.
+3. On the computer, sign in.
+
+   ```sh
+   gcloud auth login
+   ```
+
+4. In the folder of this repository, start the script.
+
+   ```sh
+   python3 tools/send_test_alert.py
+   ```
+
+5. Paste the project ID and the push ID, then press Enter. The phone shows one notification with the text from the terminal.
 
 ### Send a test message
 

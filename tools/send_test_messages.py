@@ -89,12 +89,8 @@ def access_token():
         raise SystemExit("Run this command first: gcloud auth login") from None
 
 
-def send(project, push_id, token, usage):
-    message = {
-        "fid": push_id,
-        "data": {"usage": json.dumps(usage)},
-        "android": {"priority": "normal", "collapse_key": "usage"},
-    }
+def send(project, push_id, token, data, android):
+    message = {"fid": push_id, "data": data, "android": android}
     request = urllib.request.Request(
         f"https://fcm.googleapis.com/v1/projects/{project}/messages:send",
         data=json.dumps({"message": message}).encode(),
@@ -118,7 +114,8 @@ def main():
     push_id = input("Push ID from the app: ").strip()
     for number, (title, usage, expected) in enumerate(CASES, 1):
         input(f"\n{number} of {len(CASES)}: {title}. Press Enter to send.")
-        send(project, push_id, token, usage())
+        data = {"usage": json.dumps(usage())}
+        send(project, push_id, token, data, {"priority": "normal", "collapse_key": "usage"})
         print(f"Sent. The widget must show this:\n{expected}")
 
 
