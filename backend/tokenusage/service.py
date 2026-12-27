@@ -10,7 +10,7 @@ from select import select
 
 from google.auth.exceptions import GoogleAuthError
 
-from tokenusage import claude, codex, push
+from tokenusage import alert, claude, codex, push
 from tokenusage.message import entry
 from tokenusage.reading import Failure, Reading
 
@@ -35,14 +35,19 @@ class StopSignal:
 
 
 def stored(checks):
-    match checks:
-        case {"requested_at": int() | float() | None, "failures": int(), "usage": dict()}:
-            return checks
+    match {"alerted": {}} | checks:
+        case {
+            "requested_at": int() | float() | None,
+            "failures": int(),
+            "usage": dict(),
+            "alerted": dict(),
+        } as known:
+            return known
     raise ValueError
 
 
 def load(file):
-    never = {"requested_at": 0, "failures": 0, "usage": {}}
+    never = {"requested_at": 0, "failures": 0, "usage": {}, "alerted": {}}
     try:
         state = json.loads(file.read_text())
         return {provider: stored(state[provider]) for provider in READERS}
@@ -102,10 +107,32 @@ def check(provider, state, file):
     failures = before["failures"] + (failure.kind != "login") if failure else 0
     wait = checks_to_wait(failure, failures) * CHECK_SECONDS
     usage = entry(reading, before["usage"], int(now + wait))
-    state[provider] = {"requested_at": now, "failures": failures, "usage": usage}
+    state[provider] = before | {"requested_at": now, "failures": failures, "usage": usage}
     save(file, state)
     result = f"{failure.kind}: {failure.reason}" if failure else "read"
     log.info("%s: %s. Next check in %d minutes", provider, result, wait // 60)
+
+
+def send(name, push_files, data, android):
+    try:
+        push.send(*push_files, data, android)
+    except (OSError, ValueError, GoogleAuthError) as error:
+        log.warning("%s not sent: %s: %s", name, type(error).__name__, error)
+        return False
+    log.info("%s sent", name)
+    return True
+
+
+def send_alerts(provider, state, file, push_files, stopping):
+    for window, quiet_until, ttl, fields in alert.due(provider, state[provider], time.time):
+        if stopping.is_set():
+            return
+        android = {"priority": "high", "ttl": f"{ttl}s"}
+        name = f"{provider}: alert for the {window}-minute limit"
+        if send(name, push_files, {"alert": json.dumps(fields)}, android):
+            alerted = state[provider]["alerted"] | {window: quiet_until}
+            state[provider] = state[provider] | {"alerted": alerted}
+            save(file, state)
 
 
 def run(stopping):
@@ -124,11 +151,9 @@ def run(stopping):
             else:
                 log.info("%s: not checked, because it is backing off", provider)
         usage = {provider: checks["usage"] for provider, checks in state.items()}
-        try:
-            push.send(*push_files, {"usage": json.dumps(usage)}, REPLACEABLE)
-            log.info("Message sent")
-        except (OSError, ValueError, GoogleAuthError) as error:
-            log.warning("Message not sent: %s: %s", type(error).__name__, error)
+        send("Message", push_files, {"usage": json.dumps(usage)}, REPLACEABLE)
+        for provider in READERS:
+            send_alerts(provider, state, file, push_files, stopping)
         wait = CHECK_SECONDS
 
 

@@ -48,6 +48,7 @@ class Backend:
         self.status = 200
         self.rounds = 0
         self.stopped = False
+        self.on_message = lambda: None
 
     def time(self):
         return self.now
@@ -71,6 +72,8 @@ class Backend:
                 raise result
             read_at = datetime.fromtimestamp(self.now, UTC)
             self.now += 3
+            if isinstance(result, tuple):
+                return Reading(provider, read_at, result)
             limits = () if result else (Limit(10080, float(len(self.requests[provider])), None),)
             return Reading(provider, read_at, limits, failure=result)
 
@@ -103,6 +106,7 @@ def backend(tmp_path, monkeypatch, private_key):
                 assert self.path == "/v1/projects/example/messages:send"
                 assert self.headers["Authorization"] == "Bearer access"
                 backend.messages.append(json.loads(body)["message"])
+                backend.on_message()
                 answer, status = {}, backend.status
             self.send_response(status)
             self.end_headers()
@@ -139,6 +143,15 @@ def backend(tmp_path, monkeypatch, private_key):
 
 def usages(backend):
     return [json.loads(message["data"]["usage"]) for message in backend.messages]
+
+
+def alerts(backend):
+    data = [message["data"] for message in backend.messages if "alert" in message["data"]]
+    return [json.loads(each["alert"]) for each in data]
+
+
+def at(percent, window_minutes=300, seconds=7200):
+    return (Limit(window_minutes, percent, datetime.fromtimestamp(START + seconds, UTC)),)
 
 
 def test_a_healthy_backend_checks_both_and_sends_one_message_each_round(backend, caplog):
@@ -276,6 +289,8 @@ def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"requested_at": "now"}}),
         json.dumps({"claude": CHECKS | {"failures": None}, "codex": CHECKS}),
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"usage": []}}),
+        json.dumps({"claude": CHECKS | {"alerted": None}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"alerted": []}}),
     ],
 )
 def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):
@@ -326,3 +341,65 @@ def test_a_missing_file_does_not_stop_the_checks(backend, name):
     file.write_text(text)
     backend.run(1)
     assert len(backend.messages) == 1
+
+
+def test_a_limit_at_90_percent_sends_one_alert_even_after_a_restart(backend):
+    backend.results["claude"] = [at(90.0), at(95.0), at(100.0), at(100.0)]
+    backend.run(1)
+    usage, alert = backend.messages
+    assert usage["data"].keys() == {"usage"}
+    assert alert["data"].keys() == {"alert"}
+    assert alert["fid"] == "phone"
+    assert alert["android"] == {"priority": "high", "ttl": "7194s"}
+    first = {
+        "provider": "claude",
+        "window_minutes": 300,
+        "percent": 90.0,
+        "resets_at": START + 7200,
+    }
+    assert alerts(backend) == [first]
+    backend.run(3)
+    assert alerts(backend) == [first]
+
+
+def test_a_refused_alert_is_sent_again_after_the_next_good_read(backend, caplog):
+    backend.status = 500
+    backend.results["claude"] = [at(90.0), LIMITED, at(92.0), at(93.0)]
+    backend.run(2)
+    assert [alert["percent"] for alert in alerts(backend)] == [90.0]
+    assert "claude: alert for the 300-minute limit not sent" in caplog.text
+    backend.status = 200
+    backend.run(3)
+    assert [alert["percent"] for alert in alerts(backend)] == [90.0, 92.0]
+
+
+def test_a_state_from_before_the_alerts_keeps_its_numbers(backend):
+    before = CHECKS | {"requested_at": START, "usage": {"read_at": START, "limits": []}}
+    state = {"claude": before, "codex": before}
+    (backend.folder / "checks.json").write_text(json.dumps(state))
+    backend.results["claude"] = [LIMITED]
+    backend.run(1)
+    assert usages(backend)[0]["claude"]["read_at"] == START
+
+
+def test_a_slow_send_shortens_the_next_alert_and_drops_an_ended_one(backend):
+    def slow():
+        backend.now += 40
+
+    backend.on_message = slow
+    backend.results["claude"] = [at(95.0) + at(95.0, 10080)]
+    backend.results["codex"] = [at(95.0) + at(95.0, 10080, 130)]
+    backend.run(1)
+    expiries = [message["android"]["ttl"] for message in backend.messages[1:]]
+    assert expiries == ["7154s", "7114s", "7074s"]
+
+
+@pytest.mark.parametrize("sent", [1, 2])
+def test_no_alert_starts_after_a_stop(backend, sent):
+    def stop():
+        backend.stopped = len(backend.messages) == sent
+
+    backend.on_message = stop
+    backend.results["claude"] = [at(95.0) + at(95.0, 10080)]
+    backend.run(1)
+    assert len(backend.messages) == sent
