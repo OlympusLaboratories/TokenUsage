@@ -17,3 +17,4 @@ ENV CLAUDE_CONFIG_DIR=/logins/claude \
     DISABLE_AUTOUPDATER=1
 USER tokenusage
 WORKDIR /home/tokenusage
+COPY tokenusage tokenusage
