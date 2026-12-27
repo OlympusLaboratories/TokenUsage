@@ -1,0 +1,169 @@
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from contextlib import suppress
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from http.client import HTTPException
+from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import quote
+
+from tokenusage.reading import Amount, Credits, Failure, Limit, Reading
+
+API = "https://api.anthropic.com/api/oauth"
+WINDOW_MINUTES = {"session": 5 * 60, "weekly_all": 7 * 24 * 60}
+ANSWER_SECONDS = 20
+RENEWAL_SECONDS = 120
+
+
+class ReadError(Exception):
+    def __init__(self, *failure):
+        self.failure = Failure(*failure)
+
+
+class Login(NamedTuple):
+    token: str
+    ends_at: float
+
+    def ended(self):
+        return self.ends_at <= time.time()
+
+
+def stored_login():
+    try:
+        text = Path(os.environ["CLAUDE_CONFIG_DIR"], ".credentials.json").read_text()
+        login = json.loads(text)["claudeAiOauth"]
+        return Login(login["accessToken"], login["expiresAt"] / 1000)
+    except OSError, LookupError, TypeError, ValueError:
+        raise ReadError("login", "No Claude login was found") from None
+
+
+def renewed_login():
+    login = stored_login()
+    if not login.ended():
+        return login
+    with suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            ["claude", "doctor"],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=RENEWAL_SECONDS,
+        )
+    return stored_login()
+
+
+def http_failure(error, login):
+    if error.code in (401, 403):
+        if login.ended():
+            return "login", "The Claude login ended and was not renewed"
+        return "login", "Claude refused the login"
+    if error.code == 429:
+        seconds = error.headers.get("Retry-After", "")
+        wait = int(seconds) if seconds.isdecimal() and len(seconds) < 10 else None
+        return "rate_limited", "Claude limits how often usage can be read", wait
+    return "unavailable", f"Claude answered HTTP {error.code}"
+
+
+def parsed(parse, body):
+    try:
+        return parse(body)
+    except ArithmeticError, AttributeError, LookupError, TypeError, ValueError:
+        raise ReadError("unavailable", "Claude sent an answer that cannot be read") from None
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+def ask(path, login, parse):
+    headers = {"Authorization": f"Bearer {login.token}", "anthropic-beta": "oauth-2025-04-20"}
+    request = urllib.request.Request(f"{API}/{path}", headers=headers)
+    try:
+        opener = urllib.request.build_opener(NoRedirect)
+        with opener.open(request, timeout=ANSWER_SECONDS) as answer:
+            body = answer.read()
+    except urllib.error.HTTPError as error:
+        raise ReadError(*http_failure(error, login)) from None
+    except OSError, HTTPException, ValueError:
+        raise ReadError("unavailable", "Claude did not answer") from None
+    return parsed(parse, parsed(json.loads, body))
+
+
+def amount(minor, exponent, currency):
+    return Amount(Decimal(minor).scaleb(-exponent), currency)
+
+
+def money(entry):
+    return entry and amount(entry["amount_minor"], entry["exponent"], entry["currency"])
+
+
+def parse_usage(body):
+    limits = tuple(
+        Limit(
+            WINDOW_MINUTES[limit["kind"]],
+            float(limit["percent"]),
+            limit["resets_at"] and datetime.fromisoformat(limit["resets_at"]),
+        )
+        for limit in body["limits"]
+        if limit["kind"] in WINDOW_MINUTES
+    )
+    if not limits:
+        raise LookupError
+    spend = body.get("spend") or {}
+    return limits, spend if spend.get("enabled") else None
+
+
+def parse_spend(spend):
+    return Credits(spent=money(spend["used"]), cap=money(spend["limit"]))
+
+
+def parse_organization(body):
+    return quote(body["organization"]["uuid"], safe="")
+
+
+def parse_balance(body):
+    left, currency = body["amount"], body["currency"]
+    exponent = (body["balance"]["credits"] or body["balance"]["money"])["exponent"]
+    granted = [
+        tranche["granted_amount_minor_units"]
+        for tranche in body["tranches"]
+        if tranche["remaining_amount_minor_units"]
+    ]
+    total = None if None in granted else sum(granted)
+    return {
+        "left": amount(left, exponent, currency),
+        "total": amount(total, exponent, currency) if total and total >= left else None,
+    }
+
+
+def read_credits(spend, login):
+    credits = Credits()
+    try:
+        credits = parsed(parse_spend, spend)
+        organization = ask("profile", login, parse_organization)
+        path = f"organizations/{organization}/prepaid/credits"
+        return replace(credits, **ask(path, login, parse_balance))
+    except ReadError as error:
+        return replace(credits, failure=error.failure)
+
+
+def read():
+    try:
+        login = renewed_login()
+        limits, spend = ask("usage", login, parse_usage)
+    except ReadError as error:
+        return Reading("claude", datetime.now(UTC), failure=error.failure)
+    read_at = datetime.now(UTC)
+    return Reading("claude", read_at, limits, spend and read_credits(spend, login))
+
+
+if __name__ == "__main__":
+    print(json.dumps(asdict(read()), default=str, indent=2))

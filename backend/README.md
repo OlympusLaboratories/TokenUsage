@@ -1,7 +1,7 @@
 # Backend image
 
-An arm64 image with the official `claude` and `codex` programs. Each program keeps its login on
-the `/logins` volume, never in the image.
+An arm64 image with the official `claude` and `codex` programs and the Claude usage reader. Each
+program keeps its login on the `/logins` volume, never in the image.
 
 ## Build and start
 
@@ -45,14 +45,7 @@ Read each usage at most once every 5 minutes.
 Claude:
 
 ```sh
-docker exec -i tokenusage-logins python - <<'EOF'
-import json, urllib.request
-login = json.load(open('/logins/claude/.credentials.json'))['claudeAiOauth']
-request = urllib.request.Request('https://api.anthropic.com/api/oauth/usage', headers={
-    'Authorization': f"Bearer {login['accessToken']}", 'anthropic-beta': 'oauth-2025-04-20'})
-for limit in json.load(urllib.request.urlopen(request))['limits']:
-    print(limit['kind'], limit['percent'], limit['resets_at'])
-EOF
+docker exec tokenusage-logins python -m tokenusage.claude
 ```
 
 Codex:
@@ -68,16 +61,72 @@ EOF
 
 The raw response also contains `accountId`, so a reader must not log it.
 
+## What a reading contains
+
+[`reading.py`](tokenusage/reading.py) defines the reading that every provider's reader returns.
+
+| Field | Meaning |
+|---|---|
+| `provider` | `claude` or `codex` |
+| `read_at` | The time of the reading, in UTC |
+| `limits` | The 5-hour and 7-day limits only, each when the provider returned it. Limits for a single model are left out. An entry has `window_minutes` (300 or 10080), `percent` as the provider sent it, and `resets_at`, which is empty when the provider gives no reset time. |
+| `credits` | Empty when credits are not in use. For Claude, that means that extra usage is off. |
+| `credits.spent`, `credits.cap` | The amount spent, and the spending cap if there is one |
+| `credits.left`, `credits.total` | The balance, and the total that it came from. `total` is empty when it is not known. |
+| `credits.failure` | Why the balance could not be read. The limits are still good. |
+| `failure` | Why the whole read failed. Then `limits` and `credits` are empty. |
+
+An amount has a `value` and a `unit`, such as `USD` or `credits`.
+
+A failure has a `kind`, a short `reason` and `retry_after_seconds`:
+
+- `login`: there is no login, it ended and was not renewed, or the provider refused it.
+- `rate_limited`: the provider answered 429. `retry_after_seconds` holds its `Retry-After`, if it sent
+  one. The reader never tries again by itself.
+- `unavailable`: there was no answer, or the answer cannot be read.
+
+## Compare the reader with Claude's own page
+
+Do steps 4 to 6 within one minute, while nothing else uses the Claude account.
+
+1. Build the image from the root of the repository.
+
+   ```sh
+   docker build --platform linux/arm64 -t tokenusage-backend backend
+   ```
+
+2. Create the container again from the new image. The first command reports an error when there is no
+   old container. Ignore it.
+
+   ```sh
+   docker rm -f tokenusage-logins
+   docker run -d --name tokenusage-logins --init -v tokenusage-logins:/logins tokenusage-backend sleep infinity
+   ```
+
+3. Sign in to Claude, unless the volume already holds a login. Open the link in a browser, then paste
+   the code that the browser shows.
+
+   ```sh
+   docker exec -it tokenusage-logins claude auth login
+   ```
+
+4. Run the reader.
+
+   ```sh
+   docker exec tokenusage-logins python -m tokenusage.claude
+   ```
+
+5. Open [Claude's usage page](https://claude.ai/settings/usage) in the browser that you used to sign
+   in, so that both show the same account.
+6. Compare each `percent` with the page. `42.0` is the same as 42%. If the reader shows a fraction,
+   such as `42.6`, write down both numbers.
+
 ## Keep the logins fresh
 
-- **Claude:** run `claude doctor` after the access token has ended. As far as measured, an earlier
-  run does not renew the login. Then check that `expiresAt` in the login file moved forward, because
-  Claude's guide does not promise this renewal. By that guide, the command starts no session, so it
-  needs no model.
-
-  ```sh
-  docker exec tokenusage-logins claude doctor
-  ```
+- **Claude:** no command is needed. The reader runs `claude doctor` before a read when the access
+  token has ended. As far as measured, an earlier run does not renew the login. Claude's guide does not
+  promise this renewal, so a login that is not renewed gives a `login` failure. By that guide, the
+  command starts no session, so it needs no model.
 
 - **Codex:** no command is needed. By its source code, Codex 0.180.0 renews the login during a usage
   read when the access token has 5 minutes or less left.
@@ -90,6 +139,22 @@ Delete the container and create it again on the same volume. Then read each usag
 docker rm -f tokenusage-logins
 docker run -d --name tokenusage-logins --init -v tokenusage-logins:/logins tokenusage-backend sleep infinity
 ```
+
+## Check a change
+
+You need Python 3.14. Run these commands in `backend/`:
+
+```sh
+python3.14 -m venv .venv
+. .venv/bin/activate
+pip install --group dev
+ruff check .
+ruff format --check .
+pytest
+```
+
+[`backend-ci.yml`](../.github/workflows/backend-ci.yml) runs the same checks on every pull request that
+changes `backend/`. The tests need no login.
 
 ## What was measured
 
