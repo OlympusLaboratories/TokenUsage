@@ -39,6 +39,7 @@ jobs:
           echo "$TOKEN" | docker login --username oauth2accesstoken --password-stdin "${REGISTRY%%/*}"
           docker build --provenance=false --tag "$image" backend
           docker push "$image"
-          echo "image: $image" > backend/chart/values.yaml
+          published=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+          echo "image: $published" > backend/chart/values.yaml
           helm package backend/chart --version "$VERSION" --app-version "$VERSION"
           helm push "token-usage-$VERSION.tgz" "oci://$REGISTRY"

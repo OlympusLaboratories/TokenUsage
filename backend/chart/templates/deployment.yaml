@@ -14,6 +14,8 @@ spec:
       labels:
         app: token-usage
     spec:
+      nodeSelector:
+        kubernetes.io/arch: arm64
       terminationGracePeriodSeconds: 210
       shareProcessNamespace: true
       automountServiceAccountToken: false

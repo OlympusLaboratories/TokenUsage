@@ -166,9 +166,11 @@ service 210 seconds to finish a read.
 `backend/`. After the [checks](#check-a-change) pass, it publishes an arm64 image, `token-usage-backend`, and
 the chart, `token-usage`. A version tag for the app does not start it.
 
-Both get the version `0.1.<run number>`, and each chart names the image of its own version. A cluster that
+Both get the version `0.1.<run number>`, and each chart names its image by digest. A cluster that
 follows the newest chart restarts the service after each publish. Never rename the workflow file: the run
-number would start at 1 again, and the new charts would look older than the published ones.
+number would start at 1 again, and the new charts would look older than the published ones. Never rerun a publish
+run that succeeded: the same version would get a new image, and the registry can delete the old one while the
+cluster still uses it. To publish again, merge a new change.
 
 The workflow signs in to Google without a stored key. It needs three GitHub secrets. They are not keys, but
 the log of a public repository is public, and GitHub hides only secrets in it. To set them, open the
