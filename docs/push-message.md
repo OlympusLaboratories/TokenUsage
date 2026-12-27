@@ -28,7 +28,7 @@ Use the [HTTP v1 API](https://firebase.google.com/docs/reference/fcm/rest/v1/pro
 - **`fid`** is the push ID that the app shows. The older field `token` is deprecated.
 - **Never add `notification`.** With it, Android shows the message itself while the app is closed, and the widget gets nothing.
 - **`usage`** has normal priority and the collapse key `usage`, so a new reading replaces an undelivered one.
-- **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message. Set its `ttl` to the time until `resets_at`, such as `"7200s"`, so a phone that was off until after the reset does not show it.
+- **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message. Set its `ttl` to the time until `resets_at`, such as `"7200s"`, so a phone that was off until after the reset does not show it. Without `resets_at`, set it to the length of the window, `window_minutes`, in seconds.
 - **The limit is 4,096 bytes** for all of `data`. A healthy message with a full 7-day graph is about 2,600 bytes, and one with every field is about 3,000.
 
 ## Rules for every value

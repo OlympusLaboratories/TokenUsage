@@ -17,7 +17,8 @@ def main():
     print(
         "Sent. The phone must show one notification:\n"
         "Claude 5-hour limit: 90% used\n"
-        f"Resets {clock}, or the same time with AM or PM"
+        f"Resets {clock}\n"
+        "This time is in the time zone of the computer. The phone shows it in its own time zone and clock style."
     )
 
 
