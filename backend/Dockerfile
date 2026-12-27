@@ -21,3 +21,4 @@ ENV CLAUDE_CONFIG_DIR=/logins/claude \
 USER tokenusage
 WORKDIR /home/tokenusage
 COPY tokenusage tokenusage
+CMD ["sh", "-c", "mkdir -p -m 700 \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\" \"$STATE_DIR\" && exec python -m tokenusage.service"]

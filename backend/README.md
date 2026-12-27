@@ -11,12 +11,14 @@ docker build --platform linux/arm64 -t tokenusage-backend backend
 docker run -d --name tokenusage-logins --init -v tokenusage-logins:/logins tokenusage-backend sleep infinity
 ```
 
-Docker copies the two login folders and `/logins/state` into a new named volume. Any other kind of
-volume starts empty, so create `/logins/claude`, `/logins/codex` and `/logins/state` on it, owned by user
-1000. Codex does not start when its folder is missing, and neither does the service without
-`/logins/state`.
+Without another command, the image runs the [service](#run-the-service). `sleep infinity` keeps the
+container open for the sign-in instead.
 
-A named volume from an older image has no `/logins/state`. Add it once:
+Docker copies `/logins/claude`, `/logins/codex` and `/logins/state` into a new named volume. On any other
+kind of volume, the service creates the missing folders when it starts. User 1000 must be able to write to
+that volume.
+
+A named volume from an older image has no `/logins/state`, and user 1000 cannot create it there. Add it once:
 
 ```sh
 docker exec -u root tokenusage-logins install -d -m 700 -o tokenusage -g tokenusage /logins/state
@@ -66,7 +68,7 @@ The service reads both usages about every 5 minutes. After each round it sends o
      -v ~/tokenusage-secrets:/secrets:ro \
      -e FIREBASE_KEY_FILE=/secrets/key.json -e PUSH_ID_FILE=/secrets/push-id \
      -e TELEGRAM_TOKEN_FILE=/secrets/telegram-token -e TELEGRAM_CHAT_ID_FILE=/secrets/telegram-chat-id \
-     tokenusage-backend python -m tokenusage.service
+     tokenusage-backend
    ```
 
 4. Read the log. Each round shows one line for each provider, then `Message sent`.
@@ -137,7 +139,7 @@ The service sends a Telegram message for each of these faults:
 |---|---|
 | Google rejected the push ID | Copy the push ID from the app and store it. Until the ID changes, the service sends nothing to the phone. It never sends to the rejected ID again. |
 | Google rejected the sending key | Store a key that works, and check that its account can send messages in the Firebase project. With `SENDER_ID_MISMATCH`, the push ID and the key belong to different Firebase projects. |
-| Claude or Codex has no login, or refused it | [Sign in](#sign-in) again |
+| Claude or Codex has no login, or refused it | [Sign in](#sign-in) again. In the cluster, [sign in inside the pod](#sign-in-inside-the-pod). |
 
 - **While a fault remains**, the message comes again after an hour, not sooner. A restart does not repeat it.
 - **After the repair**, one message says that it works again. For the push ID and the key, that is when Google
@@ -149,7 +151,89 @@ The service sends a Telegram message for each of these faults:
 `faults.json` in `STATE_DIR` holds the time of the last message for each fault, and a SHA-256 hash of the
 rejected push ID. When the service cannot read this file, it starts with no known fault.
 
-To send to a rejected push ID again, stop the service, delete `faults.json` and start the service.
+To send to a rejected push ID again, delete `faults.json` and restart the service at once.
+
+## Run it in the cluster
+
+The [chart](chart) runs one copy of the service in the namespace `token-usage`. The logins,
+`checks.json` and `faults.json` are on the volume `token-usage-logins`, which stays when the chart is removed.
+
+The namespace needs the image pull secret `homelab-pull-secret` and access to the secret store
+`homelab-secret-manager`. The chart reads these entries from that store:
+
+| Entry | Value |
+|---|---|
+| `token-usage-fcm-key` | The JSON key that sends the messages |
+| `token-usage-push-id` | The push ID that the app shows |
+| `token-usage-telegram-token` | The token of the Telegram bot that [reports a fault](#when-something-is-broken) |
+| `token-usage-telegram-chat-id` | The ID of the chat that gets the reports |
+
+The pod does not start until every entry has a value. A changed value reaches the service in about an hour,
+without a restart.
+
+### Sign in inside the pod
+
+Use a computer where `kubectl` reaches the cluster. Do the same steps when a login ends. The service keeps
+running.
+
+1. Check that the pod shows `Running`.
+
+   ```sh
+   kubectl get pods -n token-usage
+   ```
+
+2. Sign in to Claude. Open the link in a browser, then paste the code that the browser shows.
+
+   ```sh
+   kubectl exec -n token-usage -it deploy/token-usage -- claude auth login
+   ```
+
+3. Turn on device-code login in the ChatGPT security settings.
+4. Sign in to Codex. Open the link in a browser, then enter the code that the terminal shows.
+
+   ```sh
+   kubectl exec -n token-usage -it deploy/token-usage -- codex login --device-auth
+   ```
+
+5. Read the log. Within about 5 minutes it shows `claude: read` and `codex: read`, then `Message sent`.
+
+   ```sh
+   kubectl logs -n token-usage -f deploy/token-usage
+   ```
+
+**Never delete the pod with `--force`.** A forced stop can lose the Codex login. A normal stop gives the
+service 210 seconds to finish a read.
+
+## Publish
+
+[`backend-publish.yml`](../.github/workflows/backend-publish.yml) runs on every merge to `main` that changes
+`backend/`. After the [checks](#check-a-change) pass, it publishes an arm64 image, `token-usage-backend`, and
+the chart, `token-usage`. A version tag for the app does not start it.
+
+Both get the version `0.1.<run number>`, and each chart names its image by digest. A cluster that
+follows the newest chart restarts the service after each publish. Never rename the workflow file: the run
+number would start at 1 again, and the new charts would look older than the published ones. Never rerun a publish
+run that succeeded: the same version would get a new image, and the registry can delete the old one while the
+cluster still uses it. To publish again, merge a new change.
+
+The workflow signs in to Google without a stored key. It needs three GitHub secrets. They are not keys, but
+the log of a public repository is public, and GitHub hides only secrets in it. To set them, open the
+Terraform folder that creates the publish account, and prepare it with `terraform init`. Then run these
+commands:
+
+```sh
+terraform output -raw artifact_registry_url | gh secret set BACKEND_REGISTRY -R OlympusLaboratories/TokenUsage
+```
+
+```sh
+terraform output -raw wif_provider | gh secret set GCP_WORKLOAD_IDENTITY_PROVIDER -R OlympusLaboratories/TokenUsage
+```
+
+```sh
+terraform output -raw service_account_email | gh secret set GCP_SERVICE_ACCOUNT -R OlympusLaboratories/TokenUsage
+```
+
+If a secret is missing, the run fails and publishes nothing.
 
 ## Read the usage
 
@@ -269,8 +353,15 @@ ruff format --check .
 pytest
 ```
 
+Check the chart with Helm:
+
+```sh
+helm lint --strict chart --set image=test
+helm template token-usage chart --set image=test
+```
+
 [`backend-ci.yml`](../.github/workflows/backend-ci.yml) runs the same checks on every pull request that
-changes `backend/`. The tests need no login and no key.
+changes `backend/`. They need no login and no key.
 
 ## What was measured
 
