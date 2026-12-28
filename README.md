@@ -115,19 +115,60 @@ This message is a notification. It does not fill the widget.
 
 ### Release a version
 
-Push a version tag:
+Only an admin of the repository can push a version tag. The release signs all the code in the tagged commit, so read the changes first.
 
-```sh
-git fetch origin
-git tag v1.2.0 origin/main
-git push origin v1.2.0
-```
+1. List the changes since the last version, with the newest first. Read each one.
+
+   ```sh
+   git fetch origin
+   git log --oneline --no-abbrev-commit "$(git describe --tags --abbrev=0 --match 'v*' origin/main)..origin/main"
+   ```
+
+2. Tag the newest commit that you read. Replace `COMMIT` with the long ID from its line, and `v1.2.0` with the new version. Do not use `origin/main` here, because it can move to a commit that you did not read.
+
+   ```sh
+   git tag v1.2.0 COMMIT
+   git push origin v1.2.0
+   ```
 
 [`release-android.yml`](.github/workflows/release-android.yml) then builds a signed APK and publishes it in a GitHub release. The tag must be `v` and three numbers. The first must be below 10000, and the last two must be below 100. Make each version higher than the last one, because Android refuses to install a lower version over a higher one.
+
+### Limit who can use the signing key
+
+Do this one time, before you store the signing key. You must be an admin of the repository. These settings are only in GitHub, not in a file of this repository.
+
+Never store the signing key as a repository secret. A workflow on any branch can read a repository secret.
+
+1. Make the `release` environment, which holds the signing key.
+
+   ```sh
+   gh api -X PUT repos/OlympusLaboratories/TokenUsage/environments/release -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+   ```
+
+2. Let only version tags use the environment.
+
+   ```sh
+   gh api repos/OlympusLaboratories/TokenUsage/environments/release/deployment-branch-policies -f 'name=v*' -f type=tag
+   ```
+
+3. Let only an admin make, move or delete a version tag. Role 5 is the admin role.
+
+   ```sh
+   gh api repos/OlympusLaboratories/TokenUsage/rulesets --input - <<< '{
+     "name": "Version tags",
+     "target": "tag",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+     "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
+     "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
+   }'
+   ```
 
 ### Create the signing key
 
 Do this one time, on a Mac with `mise` and `gh`. Every release must use the same key. If you lose the key, you must uninstall the app before you can install a newer version.
+
+If your password manager has the item `TokenUsage Android signing key` with an attached file, the key exists. Do not make a new one, because the installed app refuses an update that has a different key. Save the attached file as `~/tokenusage-upload.jks`, then start at step 3.
 
 1. In your password manager, make a new item with the title `TokenUsage Android signing key`. Generate a password of 20 or more letters and numbers, and save the item.
 
@@ -137,28 +178,28 @@ Do this one time, on a Mac with `mise` and `gh`. Every release must use the same
    mise exec java@temurin-17.0.19+10 -- keytool -genkeypair -keystore ~/tokenusage-upload.jks -alias tokenusage -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=TokenUsage"
    ```
 
-3. Store the key in the GitHub secrets.
+3. Store the key in the `release` environment on GitHub.
 
    ```sh
-   base64 -i ~/tokenusage-upload.jks | gh secret set ANDROID_UPLOAD_KEYSTORE -R OlympusLaboratories/TokenUsage
+   base64 -i ~/tokenusage-upload.jks | gh secret set ANDROID_UPLOAD_KEYSTORE --env release -R OlympusLaboratories/TokenUsage
    ```
 
 4. Store the name of the key.
 
    ```sh
-   gh secret set ANDROID_KEY_ALIAS -R OlympusLaboratories/TokenUsage --body tokenusage
+   gh secret set ANDROID_KEY_ALIAS --env release -R OlympusLaboratories/TokenUsage --body tokenusage
    ```
 
 5. Store the password. Paste it when the command asks for it.
 
    ```sh
-   gh secret set ANDROID_KEYSTORE_PASSWORD -R OlympusLaboratories/TokenUsage
+   gh secret set ANDROID_KEYSTORE_PASSWORD --env release -R OlympusLaboratories/TokenUsage
    ```
 
 6. Store the same password again under the second name. This type of key file has only one password.
 
    ```sh
-   gh secret set ANDROID_KEY_PASSWORD -R OlympusLaboratories/TokenUsage
+   gh secret set ANDROID_KEY_PASSWORD --env release -R OlympusLaboratories/TokenUsage
    ```
 
 7. Show the key file in Finder.
@@ -169,11 +210,29 @@ Do this one time, on a Mac with `mise` and `gh`. Every release must use the same
 
 8. Attach the file to the password manager item from step 1. This is your backup.
 
-9. Open the [secrets page](https://github.com/OlympusLaboratories/TokenUsage/settings/secrets/actions). It must show these four names:
+9. List the secrets of the environment.
+
+   ```sh
+   gh secret list --env release -R OlympusLaboratories/TokenUsage
+   ```
+
+   It must show these four names:
    - `ANDROID_KEYSTORE_PASSWORD`
    - `ANDROID_KEY_ALIAS`
    - `ANDROID_KEY_PASSWORD`
    - `ANDROID_UPLOAD_KEYSTORE`
+
+10. List the secrets of the repository.
+
+    ```sh
+    gh secret list -R OlympusLaboratories/TokenUsage
+    ```
+
+    It must not show any of those four names. If it shows one, delete that copy, because a workflow on any branch can read it. Replace `NAME` with the name of the secret.
+
+    ```sh
+    gh secret delete NAME -R OlympusLaboratories/TokenUsage
+    ```
 
 ### Store the Firebase config
 
