@@ -115,15 +115,21 @@ This message is a notification. It does not fill the widget.
 
 ### Release a version
 
-Only an admin of the repository can push a version tag. The release signs every change on `main`, so first check what changed since the last version.
+Only an admin of the repository can push a version tag. The release signs all the code in the tagged commit, so read the changes first.
 
-Push a version tag:
+1. List the changes since the last version, with the newest first. Read each one.
 
-```sh
-git fetch origin
-git tag v1.2.0 origin/main
-git push origin v1.2.0
-```
+   ```sh
+   git fetch origin
+   git log --oneline --no-abbrev-commit "$(git describe --tags --abbrev=0 --match 'v*' origin/main)..origin/main"
+   ```
+
+2. Tag the newest commit that you read. Replace `COMMIT` with the long ID from its line, and `v1.2.0` with the new version. Do not use `origin/main` here, because it can move to a commit that you did not read.
+
+   ```sh
+   git tag v1.2.0 COMMIT
+   git push origin v1.2.0
+   ```
 
 [`release-android.yml`](.github/workflows/release-android.yml) then builds a signed APK and publishes it in a GitHub release. The tag must be `v` and three numbers. The first must be below 10000, and the last two must be below 100. Make each version higher than the last one, because Android refuses to install a lower version over a higher one.
 
@@ -161,6 +167,8 @@ Never store the signing key as a repository secret. A workflow on any branch can
 ### Create the signing key
 
 Do this one time, on a Mac with `mise` and `gh`. Every release must use the same key. If you lose the key, you must uninstall the app before you can install a newer version.
+
+If your password manager has the item `TokenUsage Android signing key` with an attached file, the key exists. Do not make a new one, because the installed app refuses an update that has a different key. Save the attached file as `~/tokenusage-upload.jks`, then start at step 3.
 
 1. In your password manager, make a new item with the title `TokenUsage Android signing key`. Generate a password of 20 or more letters and numbers, and save the item.
 
@@ -213,6 +221,18 @@ Do this one time, on a Mac with `mise` and `gh`. Every release must use the same
    - `ANDROID_KEY_ALIAS`
    - `ANDROID_KEY_PASSWORD`
    - `ANDROID_UPLOAD_KEYSTORE`
+
+10. List the secrets of the repository.
+
+    ```sh
+    gh secret list -R OlympusLaboratories/TokenUsage
+    ```
+
+    It must not show any of those four names. If it shows one, delete that copy, because a workflow on any branch can read it. Replace `NAME` with the name of the secret.
+
+    ```sh
+    gh secret delete NAME -R OlympusLaboratories/TokenUsage
+    ```
 
 ### Store the Firebase config
 
