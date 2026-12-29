@@ -148,6 +148,8 @@ def run(stopping):
             send_alerts(provider, state, file, faults, stopping)
         if not stopping.is_set():
             faults.report(usage)
+            if "failure" not in usage["claude"]:
+                faults.warn_before_claude_sign_in_ends(claude.sign_in_ends_at())
         wait = CHECK_SECONDS
 
 

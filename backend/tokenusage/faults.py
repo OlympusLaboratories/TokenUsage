@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from tokenusage import push, telegram
 from tokenusage.state import save
 
 REPEAT_SECONDS = 60 * 60
+SIGN_IN_WARNING_SECONDS = 6 * 24 * 60 * 60
 NO_NUMBERS = "The widget gets no new numbers."
 REJECTED_PUSH_ID = (
     f"Google rejected the push ID. {NO_NUMBERS} Copy the ID from the app and store it again."
@@ -65,13 +67,22 @@ class Faults:
         self.told_at = self.state["told_at"]
         self.accepted = False
 
-    def broken(self, name, text):
+    def tell(self, name, text, repeat_seconds):
         now = time.time()
-        if 0 <= now - self.told_at.get(name, 0) < REPEAT_SECONDS:
+        if 0 <= now - self.told_at.get(name, 0) < repeat_seconds:
             return
-        if telegram.send(*self.telegram_files, f"🔴 TokenUsage: {text}"):
+        if telegram.send(*self.telegram_files, text):
             self.told_at[name] = now
             save(self.file, self.state)
+
+    def broken(self, name, text):
+        self.tell(name, f"🔴 TokenUsage: {text}", REPEAT_SECONDS)
+
+    def warn_before_claude_sign_in_ends(self, ends_at):
+        if ends_at and 0 < ends_at - time.time() <= SIGN_IN_WARNING_SECONDS:
+            day = datetime.fromtimestamp(ends_at, UTC).date()
+            text = f"The Claude login ends by {day}, maybe 3 days sooner. Sign in to Claude again."
+            self.tell("claude_sign_in", f"🟡 TokenUsage: {text}", SIGN_IN_WARNING_SECONDS)
 
     def works(self, name, text):
         if name in self.told_at and telegram.send(*self.telegram_files, f"🟢 TokenUsage: {text}"):
