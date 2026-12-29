@@ -189,7 +189,7 @@ class UsageTest {
     @Test
     fun aClaudeBalanceWithATotalHasABar() {
         val credits = """{"spent": ${amount("65.06")}, "cap": ${amount("200.00")}, "left": ${amount("34.94")}, "total": ${amount("100.00")}}"""
-        assertEquals(CreditLine("65% ($34.94 left of $100.00)", 65), creditLine(withCredits("claude", credits)))
+        assertEquals(CreditLine("65% ($34.94 left of $100.00)", 65, "$34.94 left"), creditLine(withCredits("claude", credits)))
     }
 
     @Test
@@ -345,10 +345,26 @@ class UsageTest {
 
     @Test
     fun aSavedHistoryThatCannotBeReadLosesOnlyTheGraph() {
-        for (percents in listOf("1", """["much"]""", """["NaN"]""")) {
-            val message = withPlanAndHistory("""{"start": 60, "step_minutes": 120, "percents": $percents}""")
-            assertThrows(percents, JSONException::class.java) { merge(null, message) }
-            assertEquals(percents, listOf(Limit(10080, 7, null)), parse(message).getValue("codex").limits)
+        fun history(start: Long = 60, step: Long = 120, percents: String = "[1]") =
+            """{"start": $start, "step_minutes": $step, "percents": $percents}"""
+        val farthest = Long.MAX_VALUE / SECOND
+        val unreadable = listOf("1", """["much"]""", """["NaN"]""").map { history(percents = it) } +
+            listOf(-1, -farthest, farthest - 7 * DAY / SECOND, Long.MAX_VALUE).map { history(start = it) } +
+            listOf(-120, 0, 10081, Long.MAX_VALUE).map { history(step = it) }
+        for (history in unreadable) {
+            val message = withPlanAndHistory(history)
+            assertThrows(history, JSONException::class.java) { merge(null, message) }
+            assertEquals(history, listOf(Limit(10080, 7, null)), parse(message).getValue("codex").limits)
+        }
+    }
+
+    @Test
+    fun aHistoryOfAnotherLimitIsIgnored() {
+        for (window in listOf(300, 60)) {
+            val other = """{"window_minutes": $window, "percent": 5.0, "history": {"start": "soon"}}"""
+            val limits = parse(merge(null, """{"codex": ${reading(other, limit(10080, 7.0))}}""")).getValue("codex").limits
+            assertEquals(listOf(5, 7).takeLast(limits.size), limits.map { it.percent })
+            assertTrue(limits.all { it.history == null })
         }
     }
 

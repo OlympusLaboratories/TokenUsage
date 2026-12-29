@@ -24,4 +24,11 @@ class UpdateTest {
             assertNull(page, newerVersion(page, "0.7.0"))
         }
     }
+
+    @Test
+    fun aVersionThatTheAppCannotHaveIsNoUpdate() {
+        for (tag in listOf("v0.7.100", "v0.100.0", "v10000.0.0", "v99999999999999999999.0.0")) {
+            assertNull(tag, newer(tag, "0.7.0"))
+        }
+    }
 }

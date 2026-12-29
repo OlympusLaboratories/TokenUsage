@@ -6,7 +6,7 @@ import java.net.URL
 
 const val DOWNLOAD_PAGE = "https://github.com/OlympusLaboratories/TokenUsage/releases/latest"
 private const val ANSWER_MILLIS = 10_000
-private val VERSION = Regex("""(\d+)\.(\d+)\.(\d+)""")
+private val VERSION = Regex("""(\d{1,4})\.(\d{1,2})\.(\d{1,2})""")
 
 fun newerVersion(releasePage: String?, installed: String): String? {
     val newest = releasePage?.substringAfter("/releases/tag/v", "") ?: return null

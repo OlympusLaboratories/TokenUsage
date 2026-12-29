@@ -161,7 +161,7 @@ Send the credits whenever they are in use, also below 100%. The app shows a cred
 | `codex` | `left` above 0 | `1,250 credits left` |
 | `codex` | `left` above 0, `spent`, and `cap` above 0 | `1,250 credits left`, with a bar of `spent` as a part of `cap` |
 
-With any other fields, there is no credit line.
+With any other fields, there is no credit line. When the widget shows Claude beside Codex, the first line is only `$34.94 left`, and no credit line has a bar.
 
 ### Pace
 
@@ -203,6 +203,8 @@ Leave out `recent` and `average` for a window that is not in use.
 ### History
 
 The points of the graph for the 7-day limit. The first point is at `start`, and each next one is `step_minutes` later. `percents` has one number for each point, or `null` when there is no reading for it. The list ends at the newest reading. The backend sends the highest percent that it read near each point. Send all the points of the window every time, because a phone that was off gets only the newest message.
+
+`start` must be a time from 1970 to 9999, and `step_minutes` a number from 1 to 10080. The app cannot read a message with any other value.
 
 ## `alert`
 

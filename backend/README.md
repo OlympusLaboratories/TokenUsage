@@ -131,7 +131,9 @@ The service keeps one point for every 2 hours of the current 7-day window, and s
 [`history`](../docs/push-message.md#history). A point is the highest percent that was read near it.
 
 - **A new window starts a new history.** The service waits for a second reading with the new reset time,
-  because one reading can be wrong. A reset time that shifts by 10 minutes or less changes nothing.
+  because one reading can be wrong. Until then, the message has no history if the
+  start of the window moved by more than 2 hours. A reset time that shifts by 10 minutes or less changes
+  nothing.
 - **When the provider gives no reset time**, the reading adds no point, and the message has no history.
 
 ### When the service sends an alert

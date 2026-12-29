@@ -44,5 +44,6 @@
         style="@style/Bar"
         android:layout_width="match_parent"
         android:layout_height="4dp"
-        android:layout_marginTop="2dp" />
+        android:layout_marginTop="2dp"
+        android:visibility="gone" />
 </LinearLayout>

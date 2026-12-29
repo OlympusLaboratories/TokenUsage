@@ -77,9 +77,10 @@ def test_a_reading_without_a_reset_time_or_without_the_limit_adds_nothing():
 
 
 def test_a_reading_outside_the_window_adds_nothing():
-    history = after(usage(START, 3.0))
-    readings = [usage(START - 2 * HOUR, 9.0), usage(START + WEEK + 2 * HOUR, 9.0)]
-    assert after(*readings, history=history) == history
+    history = after(usage(START, 3.0), usage(START + WEEK, 4.0))
+    assert (history["percents"][0], history["percents"][-1]) == (3.0, 4.0)
+    assert add(history, usage(START - 1, 9.0)) == history
+    assert add(history, usage(START + WEEK + 1, 9.0)) == history
 
 
 def test_an_earlier_history_is_never_changed():
@@ -93,6 +94,33 @@ def test_only_the_7_day_limit_gets_the_history():
     session, week = with_history(usage(START, 3.0), history)["limits"]
     assert "history" not in session
     assert week["history"] == {"start": START, "step_minutes": 120, "percents": [3.0]}
+
+
+def test_only_the_first_of_two_7_day_limits_gets_the_history():
+    both = usage(START, 3.0)
+    both["limits"].append(both["limits"][1] | {"percent": 9.0})
+    _, first, second = with_history(both, after(both))["limits"]
+    assert first["history"]["percents"] == [3.0]
+    assert "history" not in second
+
+
+def test_a_new_window_gets_no_history_of_the_old_one():
+    new = START + WEEK
+    reset = usage(new + 5 * MINUTE, 0.0, new)
+    history = after(usage(new - HOUR, 80.0), reset)
+    assert with_history(reset, history) == reset
+    shifted = usage(new - HOUR, 80.0, START + 2 * HOUR)
+    assert "history" in with_history(shifted, history)["limits"][1]
+    too_far = usage(new - HOUR, 80.0, START + 2 * HOUR + 1)
+    assert with_history(too_far, history) == too_far
+
+
+def test_a_reset_time_that_creeps_with_the_clock_keeps_the_history():
+    history = None
+    for time in range(START, START + 24 * HOUR, 5 * MINUTE):
+        reading = usage(time, 0.0, time)
+        history = add(history, reading)
+        assert with_history(reading, history)["limits"][1]["history"]["percents"] == [0]
 
 
 def test_a_provider_without_numbers_has_no_history():

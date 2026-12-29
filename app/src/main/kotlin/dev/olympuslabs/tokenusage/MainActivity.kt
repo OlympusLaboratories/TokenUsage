@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -70,7 +71,11 @@ class MainActivity : Activity() {
     private fun showUpdate(version: String) {
         findViewById<TextView>(R.id.update_text).text = getString(R.string.update, version, BuildConfig.VERSION_NAME)
         findViewById<Button>(R.id.download).setOnClickListener {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_PAGE)))
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_PAGE)))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, DOWNLOAD_PAGE, Toast.LENGTH_LONG).show()
+            }
         }
         findViewById<View>(R.id.update).visibility = View.VISIBLE
     }

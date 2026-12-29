@@ -22,8 +22,10 @@ class UsageViews(private val context: Context, private val now: Long) {
             return views
         }
         val fontScale = context.resources.configuration.fontScale
-        val rows = usages.values.maxOf { it.limits.size }
-        val columnsHeight = 10 + 32 * fontScale + rows * (8 + 15 * fontScale)
+        val columnsHeight = usages.values.maxOf {
+            val credit = if (it.creditLine == null) 0f else 2 + 15 * fontScale
+            9 + 30 * fontScale + it.limits.size * (8 + 15 * fontScale) + credit
+        }
         return RemoteViews(
             mapOf(
                 SizeF(180f, 40f) to columns(usages, fullestOnly = true, wide = false),
@@ -106,6 +108,12 @@ class UsageViews(private val context: Context, private val now: Long) {
                 row.show(R.id.percent, "${limit.percent}%", R.color.text, 12f)
                 row.show(R.id.time_left, if (wide && left) context.getString(R.string.left, time) else time, R.color.text, 12f)
                 row.showBar(provider, limit.percent)
+                block.addView(R.id.limits, row)
+            }
+            usage.creditLine?.takeUnless { fullestOnly }?.let {
+                val row = RemoteViews(context.packageName, R.layout.usage_limit_short)
+                row.show(R.id.window, context.getString(R.string.credit), R.color.text_secondary, 12f)
+                row.show(R.id.time_left, it.short, R.color.text, 12f)
                 block.addView(R.id.limits, row)
             }
             views.addView(R.id.providers, block)

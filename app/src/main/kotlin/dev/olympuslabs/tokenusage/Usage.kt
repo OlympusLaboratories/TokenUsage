@@ -19,6 +19,7 @@ private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
 private const val OLD_AFTER = 12 * MINUTE
 private const val SHOWN_STEP = 5 * MINUTE
+private const val END_OF_YEAR_9999 = 253_402_300_799
 
 data class Point(val x: Float, val y: Float)
 
@@ -30,7 +31,7 @@ data class Limit(val windowMinutes: Int, val percent: Int, val resetsAt: Long?, 
 
 data class Failure(val kind: String, val reason: String)
 
-data class CreditLine(val text: String, val percent: Int? = null)
+data class CreditLine(val text: String, val percent: Int? = null, val short: String = text)
 
 data class Usage(
     val readAt: Long?,
@@ -106,7 +107,7 @@ private fun creditLine(provider: String, credits: JSONObject): CreditLine? {
         }
         left == null -> spent?.let { CreditLine("$it spent") }
         total == null -> CreditLine("$left left")
-        else -> percent((total.value - left.value) / total.value * 100).let { CreditLine("$it% ($left left of $total)", it) }
+        else -> percent((total.value - left.value) / total.value * 100).let { CreditLine("$it% ($left left of $total)", it, "$left left") }
     }
 }
 
@@ -124,18 +125,22 @@ fun limit(json: JSONObject, refuseUnreadable: Boolean = false) = Limit(
     json.getInt("window_minutes"),
     percent(json.finite("percent")),
     json.time("resets_at"),
-    orNull(refuseUnreadable) { json.optJSONObject("history")?.let(::history) },
+    orNull(refuseUnreadable) { json.optJSONObject("history")?.takeIf { json.getInt("window_minutes") == WEEK_MINUTES }?.let(::history) },
 )
 
 private fun history(json: JSONObject): History {
     val percents = json.getJSONArray("percents")
     return History(
-        json.getLong("start") * 1000,
-        json.getLong("step_minutes") * MINUTE,
+        json.within("start", 0..END_OF_YEAR_9999) * 1000,
+        json.within("step_minutes", 1L..WEEK_MINUTES) * MINUTE,
         List(percents.length()) { index ->
             if (percents.isNull(index)) null else finite("history", percents.getDouble(index)).coerceIn(0.0, 100.0).toFloat()
         },
     )
+}
+
+private fun JSONObject.within(name: String, range: LongRange) = getLong(name).also {
+    if (it !in range) throw JSONException("The $name is out of range")
 }
 
 private fun percent(value: Double) = Math.round(value.coerceIn(0.0, 100.0)).toInt()

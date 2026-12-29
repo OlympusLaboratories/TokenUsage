@@ -56,7 +56,7 @@ When a tall widget has no space for every line, it also shows Claude beside Code
 | **Rate limited** or another reason, below the name | The last check failed. The numbers are from the last good reading. With Claude beside Codex, the widget shows only **Failed**. |
 | **Next try** | The time when the backend checks this provider again |
 | **Reset passed** | The limit was reset after this reading, so the percent is out of date |
-| **Credit**, below the bars | A limit is at 100% and credits pay for the work. The line shows [what is left or spent](docs/push-message.md#credits). |
+| **Credit**, below the bars | A limit is at 100% and credits pay for the work. The line shows [what is left or spent](docs/push-message.md#credits). A widget that shows only one limit of each provider has no credit line. |
 
 [`docs/push-message.md`](docs/push-message.md) defines the message that fills the widget and the app.
 
