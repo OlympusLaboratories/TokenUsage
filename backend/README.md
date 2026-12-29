@@ -42,7 +42,8 @@ Sign in inside the container. Never copy a login file from another machine.
    ```
 
 4. See when the Claude login ends. Sign in again before the first of the two dates, because use
-   does not extend the login.
+   does not extend the login. The service [warns you](#before-the-claude-login-ends) about 3 days before
+   that date.
 
    ```sh
    docker exec tokenusage-logins claude auth status --text
@@ -148,10 +149,25 @@ The service sends a Telegram message for each of these faults:
 - **When Telegram does not accept a message**, the log shows `Telegram message not sent`. The service tries
   again in the next round.
 
-`faults.json` in `STATE_DIR` holds the time of the last message for each fault, and a SHA-256 hash of the
-rejected push ID. When the service cannot read this file, it starts with no known fault.
+`faults.json` in `STATE_DIR` holds the time of the last message for each fault and of the last
+[login warning](#before-the-claude-login-ends), and a SHA-256 hash of the rejected push ID. When the service
+cannot read this file, it starts with no known fault.
 
 To send to a rejected push ID again, delete `faults.json` and restart the service at once.
+
+### Before the Claude login ends
+
+The Claude login ends 25 to 28 days after the sign-in. The service sends one Telegram message 6 days before
+the last possible date, which is about 3 days before the first. Then [sign in](#sign-in) to Claude again. In
+the cluster, [sign in inside the pod](#sign-in-inside-the-pod).
+
+- **Each login gets one warning**, also after a restart. When Telegram does not accept it, the service tries
+  again in the next round.
+- **The warning comes only after a good read.** A login that already failed gets the
+  [fault message](#when-something-is-broken) instead.
+- **When the login file holds no end date**, there is no warning. The fault message still comes when the
+  login stops working.
+- **Codex gets no warning**, because it does not show when its login ends.
 
 ## Run it in the cluster
 
@@ -173,8 +189,8 @@ without a restart.
 
 ### Sign in inside the pod
 
-Use a computer where `kubectl` reaches the cluster. Do the same steps when a login ends. The service keeps
-running.
+Use a computer where `kubectl` reaches the cluster. Do the same steps when a login ends, or only step 2
+when Telegram warns that the Claude login ends soon. The service keeps running.
 
 1. Check that the pod shows `Running`.
 
@@ -383,6 +399,10 @@ Measured on 26 and 27 December 2026 (UTC) with Claude Code 2.1.358 and Codex 0.1
 200. This renewal was observed once. It did not move the date on which the login ends. An early run
 was also tried once: with about 7.5 hours left on the access token, `claude doctor` exited 0 and did
 not move `expiresAt`.
+
+**Claude login end.** The login file holds only the last possible date, as `refreshTokenExpiresAt`.
+`claude auth status --text` prints that date and the date 3 days before it. This was checked on 29 December
+2026 (UTC) with made-up logins in a container without a network.
 
 **Codex renewal.** The test did not wait 10 days for the token to end. It sent `account/read` with
 `refreshToken` set to `true` on the first day. The token's end moved forward, and usage came back,

@@ -277,6 +277,20 @@ def test_no_login_is_a_failure(service):
     assert not service.calls
 
 
+@pytest.mark.parametrize(
+    ("text", "ends_at"),
+    [
+        ('{"claudeAiOauth": {"refreshTokenExpiresAt": 1800000000500}}', 1_800_000_000.5),
+        ('{"claudeAiOauth": {"refreshTokenExpiresAt": null}}', None),
+        ('{"claudeAiOauth": {}}', None),
+        ("", None),
+    ],
+)
+def test_the_end_of_the_sign_in_is_read_when_it_is_known(service, text, ends_at):
+    (service.folder / ".credentials.json").write_text(text)
+    assert claude.sign_in_ends_at() == ends_at
+
+
 def test_an_ended_login_is_renewed_before_the_one_call(service):
     service.sign_in("current", 3600)
     renewed = service.folder / "renewed.json"

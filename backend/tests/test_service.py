@@ -19,6 +19,7 @@ from tokenusage.reading import Failure, Limit, Reading
 LIMITED = Failure("rate_limited", "Claude limits how often usage can be read")
 REFUSED = Failure("login", "Claude refused the login")
 START = 1_798_344_000
+DAY = 24 * 60 * 60
 CHECKS = {"requested_at": 0, "failures": 0, "usage": {}}
 DOWN = Failure("unavailable", "Claude did not answer")
 BAD_KEY = {"error": "invalid_grant", "error_description": "Invalid JWT Signature."}
@@ -145,6 +146,7 @@ def backend(tmp_path, monkeypatch, private_key):
     (tmp_path / "telegram-token").write_text("bot-token\n")
     (tmp_path / "telegram-chat-id").write_text("chat\n")
     monkeypatch.setenv("STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("FIREBASE_KEY_FILE", str(tmp_path / "key.json"))
     monkeypatch.setenv("PUSH_ID_FILE", str(tmp_path / "push-id"))
     monkeypatch.setenv("TELEGRAM_TOKEN_FILE", str(tmp_path / "telegram-token"))
@@ -688,3 +690,53 @@ def test_no_report_starts_after_a_stop(backend):
     backend.on_message, backend.stopped = lambda: None, False
     backend.run(1)
     assert backend.telegrams[1:] == ["🟢 TokenUsage: Google accepts the sending key again."]
+
+
+@pytest.fixture
+def sign_in(backend):
+    def sign_in(days, seconds=0):
+        ends_at = (backend.now + days * DAY + seconds) * 1000
+        login = {"claudeAiOauth": {"refreshTokenExpiresAt": ends_at}}
+        (backend.folder / ".credentials.json").write_text(json.dumps(login))
+
+    return sign_in
+
+
+@pytest.mark.parametrize(("days", "warnings"), [(-1, 0), (2, 1), (5, 1), (7, 0), (20, 0)])
+def test_a_claude_login_that_ends_soon_is_told_once(backend, sign_in, days, warnings):
+    sign_in(days)
+    backend.run(3)
+    backend.now += 3600
+    backend.run(3)
+    assert len(backend.telegrams) == warnings
+
+
+def test_the_warning_names_the_last_day(backend, sign_in):
+    sign_in(2)
+    backend.run(1)
+    [text] = backend.telegrams
+    assert text.startswith(
+        "🟡 TokenUsage: The Claude login ends by 2026-12-29, maybe 3 days sooner."
+    )
+
+
+def test_a_renewal_does_not_repeat_the_warning_and_a_new_login_gets_its_own(backend, sign_in):
+    sign_in(6)
+    backend.run(1)
+    backend.now += 3 * DAY
+    sign_in(3, seconds=30)
+    backend.run(1)
+    assert len(backend.telegrams) == 1
+    sign_in(28)
+    backend.run(1)
+    assert len(backend.telegrams) == 1
+    backend.now += 23 * DAY
+    backend.run(1)
+    assert len(backend.telegrams) == 2
+
+
+def test_a_login_that_failed_gets_no_warning(backend, sign_in):
+    sign_in(2)
+    refuse_logins(backend)
+    backend.run(2)
+    assert [text[0] for text in backend.telegrams] == ["🔴"]
