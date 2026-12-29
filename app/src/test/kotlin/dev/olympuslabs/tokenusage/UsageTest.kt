@@ -358,6 +358,56 @@ class UsageTest {
         }
     }
 
+    private fun withFiveHour(fiveHour: String) =
+        withPlanAndHistory("""{"start": 36000, "step_minutes": 120, "percents": [1], "five_hour": $fiveHour}""")
+
+    private fun fiveHour(windows: String) = parse(merge(null, withFiveHour(windows))).getValue("codex").limits.single().history?.fiveHour
+
+    @Test
+    fun theFiveHourWindowsAreRead() {
+        val windows = listOf(
+            History(5 * HOUR, HOUR, listOf(null, 40.5f)),
+            History(10 * HOUR + 90 * MINUTE, HOUR, listOf(3f, null, null, 7f, 100f)),
+        )
+        assertEquals(windows, fiveHour("[[-300, 0, 40.5], [90, 3, 0, null, 7, 104]]"))
+        assertEquals(emptyList<History>(), fiveHour("[]"))
+        assertEquals(emptyList<History>(), fiveHour("null"))
+    }
+
+    @Test
+    fun unreadableFiveHourWindowsAreRefused() {
+        for (windows in listOf("1", "[1]", "[[]]", "[[0]]", "[[-301, 1]]", "[[10081, 1]]", "[[0, 1, 2, 3, 4, 5, 6]]", """[[0, "NaN"]]""", """[["soon", 1]]""")) {
+            assertThrows(windows, JSONException::class.java) { fiveHour(windows) }
+            assertEquals(windows, listOf(Limit(10080, 7, null)), parse(withFiveHour(windows)).getValue("codex").limits)
+        }
+    }
+
+    private fun fiveHourLines(start: Long, vararg percents: Float?, now: Long = NOW + 7 * DAY) =
+        fiveHourLines(History(NOW, 2 * HOUR, emptyList(), listOf(History(NOW + start, HOUR, percents.toList()))), WEEK_MINUTES, now)
+            .map { line -> line.map { Math.round(it.x * 168) to Math.round(it.y * 100) } }
+
+    @Test
+    fun aFiveHourWindowRisesFrom0AndDropsTo0AtItsReset() {
+        val rise = listOf(10 to 0, 11 to 20, 12 to 40, 13 to 60, 14 to 80, 15 to 97)
+        assertEquals(listOf(rise + (15 to 0)), fiveHourLines(10 * HOUR, 20f, 40f, 60f, 80f, 97f, now = NOW + 15 * HOUR))
+        assertEquals(listOf(rise), fiveHourLines(10 * HOUR, 20f, 40f, 60f, 80f, 97f, now = NOW + 15 * HOUR - 1))
+        assertEquals(listOf(listOf(-2 to 0, -1 to 5)), fiveHourLines(-2 * HOUR, 5f))
+    }
+
+    @Test
+    fun theGraphIsDrawnAgainWhenAStoredFiveHourWindowEnds() {
+        val windows = listOf(-9 * HOUR, -4 * HOUR).map { History(NOW + it, HOUR, listOf(5f)) }
+        val week = Limit(10080, 7, null, History(NOW - 4 * DAY, 2 * HOUR, emptyList(), windows))
+        assertEquals(NOW + HOUR, nextChangeAt(listOf(Usage(null, listOf(week), null, null)), NOW, ZoneOffset.UTC))
+    }
+
+    @Test
+    fun aGapInAFiveHourWindowBreaksItsLine() {
+        assertEquals(listOf(listOf(0 to 0, 1 to 10), listOf(3 to 30)), fiveHourLines(0, 10f, null, 30f))
+        assertEquals(listOf(listOf(5 to 97, 5 to 0)), fiveHourLines(0, null, null, null, null, 97f))
+        assertEquals(emptyList<List<Point>>(), fiveHourLines(0, null))
+    }
+
     @Test
     fun aHistoryOfAnotherLimitIsIgnored() {
         for (window in listOf(300, 60)) {
@@ -396,6 +446,7 @@ class UsageTest {
         val examples = Regex("```json\n(.*?)```", RegexOption.DOT_MATCHES_ALL).findAll(page).map { it.groupValues[1] }.toList()
         val messages = examples.filter { example -> PROVIDERS.keys.any(JSONObject(example)::has) }
         assertEquals(5, messages.size)
+        assertEquals(1, messages.count { "five_hour" in it })
         for (message in messages) {
             assertTrue(parse(merge(null, message)).values.all { it.limits.isNotEmpty() || it.failure != null })
             assertTrue(JSONObject(message).toString().toByteArray().size <= 4096)

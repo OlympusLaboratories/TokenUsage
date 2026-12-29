@@ -119,8 +119,9 @@ restart. It does not start when a variable is missing.
   stops. Then it loads the state. The log shows `Waiting until the other copy of the service stops`.
 
 `checks.json` in `STATE_DIR` holds the time of the last request, the number of failures, the last numbers,
-the last alert of each limit and the [history](#the-history-of-the-7-day-limit), for each provider. When the
-service cannot write this file, it stops before it reads.
+the last alert of each limit, the [history](#the-history-of-the-7-day-limit) and the
+[5-hour windows](#the-5-hour-windows), for each provider. When the service cannot write this file, it stops
+before it reads.
 
 `lock` in `STATE_DIR` is an empty file. Only the copy of the service that locks it reads the providers. Never
 delete it while the service runs, because a second copy could then run at the same time.
@@ -135,6 +136,18 @@ The service keeps one point for every 2 hours of the current 7-day window, and s
   start of the window moved by more than 2 hours. A reset time that shifts by 10 minutes or less changes
   nothing.
 - **When the provider gives no reset time**, the reading adds no point, and the message has no history.
+
+### The 5-hour windows
+
+The service keeps the newest 35 windows of the 5-hour limit, which is a full week. It sends the windows of the
+current week as [`five_hour`](../docs/push-message.md#history), inside the history of the 7-day limit. Without
+that history, the message has no 5-hour windows.
+
+- **A window begins 5 hours before its reset time.** For each of its 5 hours, the service keeps the highest
+  percent, as a whole number.
+- **Another reset time starts a new window**, when it differs by more than 10 minutes.
+- **A reading of 0%, without a reset time or without the limit adds nothing.** So one wrong reading of 0% does
+  not look like a reset, and a provider without a 5-hour limit has no windows.
 
 ### When the service sends an alert
 
@@ -428,7 +441,8 @@ also after a restart.
 
 **No 5-hour window.** Neither provider returned one for the accounts in this test. Claude sent
 `five_hour` as `null`. Codex sent the 7-day window as `primary` and sent `secondary` as `null`, so
-find a Codex window by `windowDurationMins` and not by its position.
+find a Codex window by `windowDurationMins` and not by its position. On 29 December 2026, the service did
+read a 5-hour limit with a reset time for Claude (Max 5x), and still none for Codex (Pro).
 [Claude](https://support.claude.com/en/articles/11647753-understanding-usage-and-length-limits) and
 [Codex](https://learn.chatgpt.com/docs/pricing) both say that some plans have no 5-hour limit.
 

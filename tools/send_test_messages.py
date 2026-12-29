@@ -9,13 +9,27 @@ HOUR = 60 * MINUTE
 DAY = 24 * HOUR
 
 
-def history(percent, resets_at):
+def five_hour_windows(percent, resets_at, week_start):
+    hours = (int(time.time()) - resets_at) // HOUR + 6
+    open_since = (resets_at - 5 * HOUR - week_start) // MINUTE
+    windows = [[open_since, *(percent * hour // hours for hour in range(1, hours + 1))]]
+    for number, start in enumerate(range(open_since - 300, -300, -300)):
+        peak = 100 - number * 17 % 60
+        windows.insert(0, [start, *(peak * hour // 5 for hour in range(1, 6))])
+    return windows
+
+
+def history(percent, resets_at, five_hour, five_hour_resets_at):
     points = (int(time.time()) - resets_at) // (2 * HOUR) + 84
-    return {
-        "start": resets_at - 7 * DAY,
+    start = resets_at - 7 * DAY
+    fields = {
+        "start": start,
         "step_minutes": 120,
         "percents": [round(percent * point / points, 1) for point in range(points + 1)],
     }
+    if five_hour is not None:
+        fields["five_hour"] = five_hour_windows(five_hour, five_hour_resets_at, start)
+    return fields
 
 
 def reading(plan, five_hour, seven_day, minutes_ago=0, five_hour_reset=2 * HOUR + 33 * MINUTE):
@@ -27,7 +41,7 @@ def reading(plan, five_hour, seven_day, minutes_ago=0, five_hour_reset=2 * HOUR 
             "window_minutes": 10080,
             "percent": seven_day,
             "resets_at": seven_day_reset,
-            "history": history(seven_day, seven_day_reset),
+            "history": history(seven_day, seven_day_reset, five_hour, now + five_hour_reset),
         },
     ]
     return {
@@ -61,13 +75,17 @@ CASES = (
             "Claude Max 5x: 5-hour 42% and 7-day 31%. Codex Plus: 5-hour 8% and 7-day 63%.\n"
             "Below Resets in: 2h 30m for 5-hour and 3d 19h for 7-day.\n"
             "At the bottom: Updated, with the time of now. No text changes every second.\n"
-            "Tap the widget. The app shows the same numbers and a graph for each provider."
+            "Tap the widget. The app shows the same numbers and a graph for each provider.\n"
+            "In each graph, a thin line for the 5-hour limit rises and drops to 0% at each reset."
         ),
     ),
     (
         "Codex has no 5-hour limit",
         lambda: {"claude": reading("Max 5x", 42, 31), "codex": reading("Plus", None, 63)},
-        "Codex has only the 7-day bar. Claude still has two bars.",
+        (
+            "Codex has only the 7-day bar. Claude still has two bars.\n"
+            "In the app, the Codex graph has no thin line."
+        ),
     ),
     (
         "The Codex 5-hour limit is back",

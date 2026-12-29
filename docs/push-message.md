@@ -29,7 +29,7 @@ Use the [HTTP v1 API](https://firebase.google.com/docs/reference/fcm/rest/v1/pro
 - **Never add `notification`.** With it, Android shows the message itself while the app is closed, and the widget gets nothing.
 - **`usage`** has normal priority and the collapse key `usage`, so a new reading replaces an undelivered one.
 - **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message. Set its `ttl` to the time until `resets_at`, such as `"7200s"`, so a phone that was off until after the reset does not show it. Without `resets_at`, set it to the length of the window, `window_minutes`, in seconds.
-- **The limit is 4,096 bytes** for all of `data`. A healthy message of the backend with a full 7-day graph is about 1,600 bytes. The largest one, with credits and failures, is about 2,400.
+- **The limit is 4,096 bytes** for all of `data`. A healthy message of the backend with a full 7-day graph is about 1,800 bytes when one provider has a 5-hour limit, and about 2,600 when both have one. The largest one, with credits, failures and 100% in every hour of both providers, is about 4,060. The backend writes the JSON without spaces, because with them that message would be about 4,760 bytes.
 
 ## Rules for every value
 
@@ -181,7 +181,12 @@ The pace of one limit, in percent per day:
           "average": {"percent_per_day": 15.0, "percent_at_reset": 105.0, "runs_out_at": 1798747200},
           "even": {"percent_per_day": 14.0}
         },
-        "history": {"start": 1798171200, "step_minutes": 120, "percents": [0, 1.5, 2, null, 4]}
+        "history": {
+          "start": 1798171200,
+          "step_minutes": 120,
+          "percents": [0, 1.5, 2, null, 4],
+          "five_hour": [[-120, 5, 12, 20, 31, 38], [180, 0, 24, 55]]
+        }
       }
     ]
   }
@@ -205,6 +210,13 @@ Leave out `recent` and `average` for a window that is not in use.
 The points of the graph for the 7-day limit. The first point is at `start`, and each next one is `step_minutes` later. `percents` has one number for each point, or `null` when there is no reading for it. The list ends at the newest reading. The backend sends the highest percent that it read near each point. Send all the points of the window every time, because a phone that was off gets only the newest message.
 
 `start` must be a time from 1970 to 9999, and `step_minutes` a number from 1 to 10080. The app cannot read a message with any other value.
+
+`five_hour` is optional. It holds the 5-hour windows of the same week, and the app draws them as a second line. It is in the history of the 7-day limit, because the 5-hour limit can be missing from a reading. Leave it out when there are no such windows. Each window is a list of whole numbers:
+
+- The first number is the start of the window, in minutes after `start` of the history. It is from -300 to 10080, and negative when the window began before the week.
+- The next 1 to 5 numbers are the highest percent in each hour of the window. `0` means that no use was read in that hour, and the line has a gap there. The list ends at the newest hour with use.
+
+The app cannot read a message with any other `five_hour`. In the example, the first window began 2 hours before the week and reached 38%. The app draws the drop to 0% when the window ends, 5 hours after its start.
 
 ## `alert`
 

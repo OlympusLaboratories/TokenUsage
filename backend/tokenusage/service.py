@@ -13,7 +13,7 @@ from google.auth.exceptions import GoogleAuthError
 
 from tokenusage import alert, claude, codex
 from tokenusage.faults import Faults
-from tokenusage.history import add, with_history
+from tokenusage.history import add, add_five_hour, with_history
 from tokenusage.message import entry
 from tokenusage.reading import Failure, Reading
 from tokenusage.state import save
@@ -40,25 +40,29 @@ class StopSignal:
 
 
 def stored(checks):
-    match {"alerted": {}, "history": None} | checks:
+    match {"alerted": {}, "history": None, "five_hour": []} | checks:
         case {
             "requested_at": int() | float() | None,
             "failures": int(),
             "usage": dict(),
             "alerted": dict() as alerted,
             "history": {"start": int(), "percents": list()} | None as history,
+            "five_hour": list() as windows,
         } as known:
             numbers = list(alerted.values())
+            whole_numbers = [each for start, percents in windows for each in (start, *percents)]
             if history:
                 numbers += [history.get("next_start", 0)]
                 numbers += [percent for percent in history["percents"] if percent is not None]
-            if all(isinstance(number, int | float) for number in numbers):
+            if all(isinstance(number, int | float) for number in numbers) and all(
+                isinstance(number, int) for number in whole_numbers
+            ):
                 return known
     raise ValueError
 
 
 def load(file):
-    never = {"requested_at": 0, "failures": 0, "usage": {}, "alerted": {}, "history": None}
+    never = stored({"requested_at": 0, "failures": 0, "usage": {}})
     try:
         state = json.loads(file.read_text())
         return {provider: stored(state[provider]) for provider in READERS}
@@ -106,12 +110,15 @@ def check(provider, state, file):
     failures = before["failures"] + (failure.kind != "login") if failure else 0
     wait = checks_to_wait(failure, failures) * CHECK_SECONDS
     usage = entry(reading, before["usage"], int(now + wait))
-    history = before["history"] if failure else add(before["history"], usage)
+    history, five_hour = before["history"], before["five_hour"]
+    if not failure:
+        history, five_hour = add(history, usage), add_five_hour(five_hour, usage)
     state[provider] = before | {
         "requested_at": now,
         "failures": failures,
         "usage": usage,
         "history": history,
+        "five_hour": five_hour,
     }
     save(file, state)
     result = f"{failure.kind}: {failure.reason}" if failure else "read"
@@ -158,10 +165,11 @@ def check_in_rounds(stopping):
             else:
                 log.info("%s: not checked, because it is backing off", provider)
         usage = {
-            provider: with_history(checks["usage"], checks["history"])
+            provider: with_history(checks["usage"], checks["history"], checks["five_hour"])
             for provider, checks in state.items()
         }
-        send("Message", faults, {"usage": json.dumps(usage)}, REPLACEABLE)
+        message = json.dumps(usage, separators=(",", ":"))
+        send("Message", faults, {"usage": message}, REPLACEABLE)
         for provider in READERS:
             send_alerts(provider, state, file, faults, stopping)
         if not stopping.is_set():

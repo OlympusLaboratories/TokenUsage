@@ -8,6 +8,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -19,13 +20,14 @@ private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
 private const val OLD_AFTER = 12 * MINUTE
 private const val SHOWN_STEP = 5 * MINUTE
+private const val FIVE_HOURS = 5
 private const val END_OF_YEAR_9999 = 253_402_300_799
 
 data class Point(val x: Float, val y: Float)
 
 data class Day(val name: String, val midnight: Float, val noon: Float)
 
-data class History(val start: Long, val step: Long, val percents: List<Float?>)
+data class History(val start: Long, val step: Long, val percents: List<Float?>, val fiveHour: List<History> = emptyList())
 
 data class Limit(val windowMinutes: Int, val percent: Int, val resetsAt: Long?, val history: History? = null)
 
@@ -129,17 +131,30 @@ fun limit(json: JSONObject, refuseUnreadable: Boolean = false) = Limit(
 )
 
 private fun history(json: JSONObject): History {
-    val percents = json.getJSONArray("percents")
+    val start = json.within("start", 0..END_OF_YEAR_9999) * 1000
+    val fiveHour = if (json.isNull("five_hour")) JSONArray() else json.getJSONArray("five_hour")
     return History(
-        json.within("start", 0..END_OF_YEAR_9999) * 1000,
+        start,
         json.within("step_minutes", 1L..WEEK_MINUTES) * MINUTE,
-        List(percents.length()) { index ->
-            if (percents.isNull(index)) null else finite("history", percents.getDouble(index)).coerceIn(0.0, 100.0).toFloat()
-        },
+        json.getJSONArray("percents").percents(),
+        List(fiveHour.length()) { fiveHourWindow(fiveHour.getJSONArray(it), start) },
     )
 }
 
-private fun JSONObject.within(name: String, range: LongRange) = getLong(name).also {
+private fun fiveHourWindow(json: JSONArray, weekStart: Long): History {
+    val start = within("five_hour", json.getLong(0), -FIVE_HOURS * 60L..WEEK_MINUTES)
+    val percents = json.percents().drop(1).map { it?.takeIf { percent -> percent > 0 } }
+    within("five_hour", percents.size.toLong(), 1L..FIVE_HOURS)
+    return History(weekStart + start * MINUTE, HOUR, percents)
+}
+
+private fun JSONArray.percents() = List(length()) { index ->
+    if (isNull(index)) null else finite("history", getDouble(index)).coerceIn(0.0, 100.0).toFloat()
+}
+
+private fun JSONObject.within(name: String, range: LongRange) = within(name, getLong(name), range)
+
+private fun within(name: String, value: Long, range: LongRange) = value.also {
     if (it !in range) throw JSONException("The $name is out of range")
 }
 
@@ -176,8 +191,9 @@ fun nextChangeAt(usages: Collection<Usage>, now: Long, zone: ZoneId): Long? {
     val shownTimes = usages.flatMap { listOfNotNull(it.readAt, it.nextTryAt.takeIf { _ -> it.failure != null }) }
     val midnight = date(now, zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli().takeIf { shownTimes.isNotEmpty() }
     val timesLeft = usages.flatMap { it.limits }.mapNotNull { it.resetsAt }.filter { it > now }.map { nextStep(it, now) }
+    val fiveHourEnds = usages.flatMap { it.limits }.flatMap { it.history?.fiveHour.orEmpty() }.map(::endOf)
     val oldAt = usages.mapNotNull { it.readAt }.map { it + OLD_AFTER + 1 }
-    return (timesLeft + oldAt + shownTimes + listOfNotNull(midnight)).filter { it > now }.minOrNull()
+    return (timesLeft + fiveHourEnds + oldAt + shownTimes + listOfNotNull(midnight)).filter { it > now }.minOrNull()
 }
 
 private fun nextStep(until: Long, now: Long): Long {
@@ -188,16 +204,29 @@ private fun nextStep(until: Long, now: Long): Long {
 
 fun evenPercent(start: Long, windowMinutes: Int, now: Long) = percent((now - start) * 100.0 / (windowMinutes * MINUTE))
 
-fun lines(history: History, windowMinutes: Int): List<List<Point>> {
+fun lines(history: History, windowMinutes: Int, graphStart: Long = history.start): List<List<Point>> {
     val lines = mutableListOf(mutableListOf<Point>())
     history.percents.forEachIndexed { index, percent ->
         if (percent == null) {
             lines += mutableListOf<Point>()
         } else {
-            lines.last() += Point(index * history.step.toFloat() / (windowMinutes * MINUTE), percent / 100)
+            lines.last() += Point((history.start - graphStart + index * history.step).toFloat() / (windowMinutes * MINUTE), percent / 100)
         }
     }
     return lines.filter { it.isNotEmpty() }
+}
+
+private fun endOf(fiveHour: History) = fiveHour.start + FIVE_HOURS * HOUR
+
+fun fiveHourLines(week: History, windowMinutes: Int, now: Long): List<List<Point>> = week.fiveHour.flatMap { window ->
+    val percentAtStart = window.percents.first()?.let { 0f }
+    val lines = lines(window.copy(percents = listOf(percentAtStart) + window.percents), windowMinutes, week.start)
+    val isComplete = window.percents.getOrNull(FIVE_HOURS - 1) != null
+    if (isComplete && endOf(window) <= now) {
+        lines.dropLast(1) + listOf(lines.last() + lines.last().last().copy(y = 0f))
+    } else {
+        lines
+    }
 }
 
 fun days(start: Long, windowMinutes: Int, zone: ZoneId): List<Day> {
