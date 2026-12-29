@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="icon_background">#16325C</color>
+    <color name="background">#E3EAF5</color>
+    <color name="panel">#F4F7FC</color>
+    <color name="track">#CFDAEA</color>
+    <color name="text">#12233D</color>
+    <color name="text_secondary">#4E5F79</color>
     <color name="warning">#B3400A</color>
+    <color name="claude">#A86A00</color>
+    <color name="codex">#2F6BD8</color>
+    <color name="action">#16325C</color>
+    <color name="on_action">#FFFFFF</color>
+    <bool name="light_theme">true</bool>
 </resources>

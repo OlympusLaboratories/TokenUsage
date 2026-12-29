@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -19,6 +20,13 @@ from urllib.parse import quote
 from tokenusage.reading import Amount, Credits, Failure, Limit, Reading
 
 API = "https://api.anthropic.com/api/oauth"
+PLANS = {
+    "free": "Free",
+    "pro": "Pro",
+    "max": "Max",
+    "team": "Team",
+    "enterprise": "Enterprise",
+}
 WINDOW_MINUTES = {"session": 5 * 60, "weekly_all": 7 * 24 * 60}
 ANSWER_SECONDS = 20
 RENEWAL_SECONDS = 120
@@ -56,6 +64,16 @@ def sign_in_ends_at():
         return credentials()["refreshTokenExpiresAt"] / 1000
     except OSError, LookupError, TypeError, ValueError:
         return None
+
+
+def plan():
+    try:
+        login = credentials()
+        name = PLANS[login["subscriptionType"]]
+    except OSError, LookupError, TypeError, ValueError:
+        return None
+    size = re.search(r"_(5x|20x)$", str(login.get("rateLimitTier")))
+    return f"{name} {size[1]}" if size else name
 
 
 def renewed_login():
@@ -199,7 +217,8 @@ def read():
     except ReadError as error:
         return Reading("claude", datetime.now(UTC), failure=error.failure)
     read_at = datetime.now(UTC)
-    return Reading("claude", read_at, limits, spend and read_credits(spend, login))
+    credits = spend and read_credits(spend, login)
+    return Reading("claude", read_at, limits, credits, plan=plan())
 
 
 if __name__ == "__main__":

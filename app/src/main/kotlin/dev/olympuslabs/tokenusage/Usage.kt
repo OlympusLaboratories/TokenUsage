@@ -1,16 +1,32 @@
 package dev.olympuslabs.tokenusage
 
 import java.text.NumberFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 import org.json.JSONException
 import org.json.JSONObject
 
 val PROVIDERS = mapOf("claude" to "Claude", "codex" to "Codex")
-val WINDOWS = mapOf(300 to "5-hour", 10080 to "7-day")
-private const val OLD_AFTER = 12 * 60_000L
-private const val DAY = 24 * 60 * 60_000L
+const val WEEK_MINUTES = 10080
+val WINDOWS = mapOf(300 to "5-hour", WEEK_MINUTES to "7-day")
+private const val MINUTE = 60_000L
+private const val HOUR = 60 * MINUTE
+private const val DAY = 24 * HOUR
+private const val OLD_AFTER = 12 * MINUTE
+private const val SHOWN_STEP = 5 * MINUTE
 
-data class Limit(val windowMinutes: Int, val percent: Int, val resetsAt: Long?)
+data class Point(val x: Float, val y: Float)
+
+data class Day(val name: String, val midnight: Float, val noon: Float)
+
+data class History(val start: Long, val step: Long, val percents: List<Float?>)
+
+data class Limit(val windowMinutes: Int, val percent: Int, val resetsAt: Long?, val history: History? = null)
 
 data class Failure(val kind: String, val reason: String)
 
@@ -22,7 +38,10 @@ data class Usage(
     val failure: Failure?,
     val nextTryAt: Long?,
     val creditLine: CreditLine? = null,
-)
+    val plan: String? = null,
+) {
+    val fullest get() = limits.maxByOrNull { it.percent }
+}
 
 private data class Amount(val value: Double, val unit: String) {
     override fun toString() = when (unit) {
@@ -30,10 +49,6 @@ private data class Amount(val value: Double, val unit: String) {
         "USD" -> "$%,.2f".format(Locale.US, value)
         else -> "%,.2f".format(Locale.US, value) + " $unit"
     }
-}
-
-data class Timer(val days: Long, val base: Long) {
-    val format = if (days == 0L) "%s" else "${days}d %s"
 }
 
 fun parse(message: String, refuseUnreadable: Boolean = false): Map<String, Usage> {
@@ -60,7 +75,7 @@ fun merge(stored: String?, received: String): String {
 private fun usage(provider: String, json: JSONObject, refuseUnreadable: Boolean): Usage {
     val readAt = json.time("read_at")
     val limits = if (readAt == null) emptyList() else json.getJSONArray("limits").let { limits ->
-        List(limits.length()) { index -> orNull(refuseUnreadable) { limit(limits.getJSONObject(index)) } }
+        List(limits.length()) { index -> orNull(refuseUnreadable) { limit(limits.getJSONObject(index), refuseUnreadable) } }
     }.filterNotNull().filter { it.windowMinutes in WINDOWS }.sortedBy { it.windowMinutes }
     val creditLine = orNull(refuseUnreadable) { json.optJSONObject("credits")?.let { creditLine(provider, it) } }
     return Usage(
@@ -69,6 +84,7 @@ private fun usage(provider: String, json: JSONObject, refuseUnreadable: Boolean)
         json.optJSONObject("failure")?.let { Failure(it.getString("kind"), it.getString("reason")) },
         json.time("next_try_at"),
         creditLine?.takeIf { limits.any { it.percent == 100 } },
+        json.optString("plan").takeIf { !json.isNull("plan") },
     )
 }
 
@@ -98,15 +114,29 @@ private fun JSONObject.amount(name: String) = optJSONObject(name)?.let {
     Amount(it.finite("value"), it.getString("unit"))
 }
 
-private fun JSONObject.finite(name: String) = getDouble(name).also {
+private fun JSONObject.finite(name: String) = finite(name, getDouble(name))
+
+private fun finite(name: String, value: Double) = value.also {
     if (!it.isFinite()) throw JSONException("The $name is not a finite number")
 }
 
-fun limit(json: JSONObject) = Limit(
+fun limit(json: JSONObject, refuseUnreadable: Boolean = false) = Limit(
     json.getInt("window_minutes"),
     percent(json.finite("percent")),
     json.time("resets_at"),
+    orNull(refuseUnreadable) { json.optJSONObject("history")?.let(::history) },
 )
+
+private fun history(json: JSONObject): History {
+    val percents = json.getJSONArray("percents")
+    return History(
+        json.getLong("start") * 1000,
+        json.getLong("step_minutes") * MINUTE,
+        List(percents.length()) { index ->
+            if (percents.isNull(index)) null else finite("history", percents.getDouble(index)).coerceIn(0.0, 100.0).toFloat()
+        },
+    )
+}
 
 private fun percent(value: Double) = Math.round(value.coerceIn(0.0, 100.0)).toInt()
 
@@ -114,20 +144,63 @@ private fun JSONObject.time(name: String) = if (isNull(name)) null else getLong(
 
 fun isOld(readAt: Long, now: Long) = now - readAt > OLD_AFTER
 
-fun age(readAt: Long, now: Long): Timer {
-    val start = minOf(readAt, now)
-    val days = (now - start) / DAY
-    return Timer(days, start + days * DAY)
+fun timeLeft(until: Long, now: Long): String? {
+    val left = until - now
+    val hours = left % DAY / HOUR
+    val minutes = left % HOUR / SHOWN_STEP * SHOWN_STEP / MINUTE
+    return when {
+        left <= 0 -> null
+        left >= DAY -> "${left / DAY}d ${hours}h"
+        left >= HOUR -> "${hours}h ${minutes}m"
+        left >= SHOWN_STEP -> "${minutes}m"
+        else -> "<5m"
+    }
 }
 
-fun countdown(until: Long, now: Long): Timer? {
-    if (now >= until) return null
-    val days = (until - now - 1) / DAY
-    return Timer(days, until - days * DAY)
+fun clock(time: Long, zone: ZoneId, is24Hour: Boolean, withDay: Boolean): String {
+    val pattern = (if (withDay) "EEE " else "") + if (is24Hour) "HH:mm" else "h:mm a"
+    return DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH).format(Instant.ofEpochMilli(time).atZone(zone))
 }
 
-fun nextChangeAt(usages: Collection<Usage>, now: Long): Long? = usages.flatMap { usage ->
-    val countdowns = usage.limits.map { it.resetsAt } + usage.nextTryAt.takeIf { usage.failure != null }
-    countdowns.filterNotNull().mapNotNull { countdown(it, now)?.base } +
-        listOfNotNull(usage.readAt).flatMap { listOf(it + OLD_AFTER + 1, age(it, now).base + DAY) }
-}.filter { it > now }.minOrNull()
+fun clockSeenAt(now: Long, time: Long, zone: ZoneId, is24Hour: Boolean) =
+    clock(time, zone, is24Hour, withDay = date(time, zone) != date(now, zone))
+
+private fun date(time: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
+
+fun nextChangeAt(usages: Collection<Usage>, now: Long, zone: ZoneId): Long? {
+    val shownTimes = usages.flatMap { listOfNotNull(it.readAt, it.nextTryAt.takeIf { _ -> it.failure != null }) }
+    val midnight = date(now, zone).plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli().takeIf { shownTimes.isNotEmpty() }
+    val timesLeft = usages.flatMap { it.limits }.mapNotNull { it.resetsAt }.filter { it > now }.map { nextStep(it, now) }
+    val oldAt = usages.mapNotNull { it.readAt }.map { it + OLD_AFTER + 1 }
+    return (timesLeft + oldAt + shownTimes + listOfNotNull(midnight)).filter { it > now }.minOrNull()
+}
+
+private fun nextStep(until: Long, now: Long): Long {
+    val left = until - now
+    val step = if (left >= DAY) HOUR else SHOWN_STEP
+    return if (left < step) until else until - left / step * step + 1
+}
+
+fun evenPercent(start: Long, windowMinutes: Int, now: Long) = percent((now - start) * 100.0 / (windowMinutes * MINUTE))
+
+fun lines(history: History, windowMinutes: Int): List<List<Point>> {
+    val lines = mutableListOf(mutableListOf<Point>())
+    history.percents.forEachIndexed { index, percent ->
+        if (percent == null) {
+            lines += mutableListOf<Point>()
+        } else {
+            lines.last() += Point(index * history.step.toFloat() / (windowMinutes * MINUTE), percent / 100)
+        }
+    }
+    return lines.filter { it.isNotEmpty() }
+}
+
+fun days(start: Long, windowMinutes: Int, zone: ZoneId): List<Day> {
+    val window = windowMinutes * MINUTE
+    fun place(date: LocalDate, time: LocalTime) =
+        (date.atTime(time).atZone(zone).toInstant().toEpochMilli() - start).toFloat() / window
+    return generateSequence(date(start, zone)) { it.plusDays(1) }
+        .takeWhile { it <= date(start + window, zone) }
+        .map { Day(it.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH), place(it, LocalTime.MIDNIGHT), place(it, LocalTime.NOON)) }
+        .toList()
+}

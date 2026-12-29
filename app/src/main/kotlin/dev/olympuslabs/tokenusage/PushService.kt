@@ -3,9 +3,7 @@ package dev.olympuslabs.tokenusage
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import android.text.format.DateFormat
 import android.util.Log
@@ -74,7 +72,6 @@ class PushService : FirebaseMessagingService() {
     private fun show(tag: String?, id: Int, channel: NotificationChannel, icon: Int, title: String, text: String?) {
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(channel)
-        val openApp = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         notifications.notify(
             tag,
             id,
@@ -82,7 +79,7 @@ class PushService : FirebaseMessagingService() {
                 .setSmallIcon(icon)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setContentIntent(openApp)
+                .setContentIntent(openApp())
                 .setAutoCancel(true)
                 .build(),
         )

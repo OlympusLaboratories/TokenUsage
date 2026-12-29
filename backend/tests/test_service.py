@@ -3,7 +3,9 @@ import logging
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import pairwise
 from pathlib import Path
@@ -15,13 +17,14 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
 from tokenusage import faults, push, service, telegram
-from tokenusage.reading import Failure, Limit, Reading
+from tokenusage.reading import Amount, Credits, Failure, Limit, Reading
 
 LIMITED = Failure("rate_limited", "Claude limits how often usage can be read")
 REFUSED = Failure("login", "Claude refused the login")
 START = 1_798_344_000
 DAY = 24 * 60 * 60
 CHECKS = {"requested_at": 0, "failures": 0, "usage": {}}
+HISTORY = {"start": START, "percents": [None, 1.0]}
 DOWN = Failure("unavailable", "Claude did not answer")
 BAD_KEY = {"error": "invalid_grant", "error_description": "Invalid JWT Signature."}
 SIGNAL_AT_EVERY_LINE = """
@@ -99,6 +102,8 @@ class Backend:
                 raise result
             read_at = datetime.fromtimestamp(self.now, UTC)
             self.now += 3
+            if isinstance(result, Reading):
+                return replace(result, provider=provider, read_at=read_at)
             if isinstance(result, tuple):
                 return Reading(provider, read_at, result)
             limits = () if result else (Limit(10080, float(len(self.requests[provider])), None),)
@@ -356,6 +361,12 @@ def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
         json.dumps({"claude": CHECKS | {"alerted": None}, "codex": CHECKS}),
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"alerted": []}}),
         json.dumps({"claude": CHECKS | {"alerted": {"300": None}}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS | {"history": []}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"history": {"start": START}}}),
+        json.dumps(
+            {"claude": CHECKS | {"history": HISTORY | {"percents": ["1"]}}, "codex": CHECKS}
+        ),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"history": HISTORY | {"next_start": ""}}}),
     ],
 )
 def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):
@@ -454,6 +465,50 @@ def test_a_state_from_before_the_alerts_keeps_its_numbers(backend):
     backend.results["claude"] = [LIMITED]
     backend.run(1)
     assert usages(backend)[0]["claude"]["read_at"] == START
+
+
+def week(usage):
+    return usage["limits"][-1]
+
+
+def test_the_history_grows_through_failures_and_restarts(backend):
+    backend.results["claude"] = [at(1.0, 10080, 6 * DAY), at(2.0, 10080, 6 * DAY), LIMITED]
+    backend.run(2)
+    backend.now += 2 * 3600
+    backend.run(1)
+    backend.results["claude"] = [at(4.0, 10080, 6 * DAY)]
+    backend.run(1)
+    first, second, failed, last = (week(usage["claude"]) for usage in usages(backend))
+    start = {"start": START - DAY, "step_minutes": 120}
+    assert first["history"] == start | {"percents": [None] * 12 + [1.0]}
+    assert second["history"] == failed["history"] == start | {"percents": [None] * 12 + [2.0]}
+    assert last["history"] == start | {"percents": [None] * 12 + [2.0, 4.0]}
+
+
+def test_an_alert_has_no_history(backend):
+    backend.results["claude"] = [at(95.0, 10080, 6 * DAY)]
+    backend.run(1)
+    assert "history" in week(json.loads(backend.messages[0]["data"]["usage"])["claude"])
+    assert "history" not in alerts(backend)[0]
+
+
+def test_the_largest_message_fits(backend):
+    money = Amount(Decimal("12345.67"), "USD")
+    reason = Failure("unavailable", "Claude sent an answer that cannot be read")
+    credits = Credits(money, money, money, money, failure=reason)
+    ends_at = datetime.fromtimestamp(START + 60, UTC)
+    limits = Limit(300, 99.123456789, ends_at), Limit(10080, 99.123456789, ends_at)
+    largest = Reading("claude", ends_at, limits, credits, plan="Business Premium")
+    start = START + 60 - 7 * DAY
+    checks = CHECKS | {"history": {"start": start, "percents": [99.1] * 84}}
+    state = {"claude": checks, "codex": checks}
+    (backend.folder / "checks.json").write_text(json.dumps(state))
+    backend.results = {provider: [largest, reason] for provider in backend.requests}
+    backend.run(2)
+    message = backend.messages[-1]["data"]
+    assert all("failure" in usage for usage in json.loads(message["usage"]).values())
+    assert len(week(json.loads(message["usage"])["codex"])["history"]["percents"]) == 85
+    assert len("usage" + message["usage"]) <= 4096
 
 
 def test_a_slow_send_shortens_the_next_alert_and_drops_an_ended_one(backend):

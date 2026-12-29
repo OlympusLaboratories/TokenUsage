@@ -23,6 +23,20 @@ REQUESTS = (
     },
 )
 WINDOW_MINUTES = (5 * 60, 7 * 24 * 60)
+PLANS = {
+    "free": "Free",
+    "go": "Go",
+    "plus": "Plus",
+    "pro": "Pro 200",
+    "prolite": "Pro 100",
+    "promax": "Pro 500",
+    "team": "Business",
+    "self_serve_business_usage_based": "Business",
+    "self_serve_business_prolite": "Business Premium",
+    "business": "Enterprise",
+    "enterprise": "Enterprise",
+    "edu": "Edu",
+}
 UNITS = {"credit": "credits", "usd": "USD"}
 INVALID_REQUEST = -32600
 ANSWER_SECONDS = 60
@@ -120,7 +134,7 @@ def read_credits(snapshot):
 
 
 def read():
-    read_at, limits, credits, failure = None, (), None, None
+    read_at, limits, credits, failure, plan = None, (), None, None, None
     try:
         message, read_at = asyncio.run(ask())
         if "error" in message:
@@ -128,11 +142,12 @@ def read():
         else:
             snapshot = message["result"]["rateLimits"]
             limits, credits = parse_limits(snapshot), read_credits(snapshot)
+            plan = PLANS.get(str(snapshot.get("planType")))
     except OSError, EOFError:
         failure = Failure("unavailable", "Codex did not answer")
     except UNREADABLE:
         failure = UNREADABLE_FAILURE
-    return Reading("codex", read_at or datetime.now(UTC), limits, credits, failure)
+    return Reading("codex", read_at or datetime.now(UTC), limits, credits, failure, plan)
 
 
 if __name__ == "__main__":

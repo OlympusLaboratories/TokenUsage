@@ -187,6 +187,24 @@ def test_credits_and_the_spending_cap(app_server, changes, credits):
     assert reading.failure is None
 
 
+@pytest.mark.parametrize(
+    ("changes", "plan"),
+    [
+        ({"planType": "plus"}, "Plus"),
+        ({"planType": "prolite"}, "Pro 100"),
+        ({"planType": "unknown"}, None),
+        ({"planType": None}, None),
+        ({"planType": ["plus"]}, None),
+        ({}, None),
+    ],
+)
+def test_the_plan_has_the_name_that_codex_shows(app_server, changes, plan):
+    app_server.will(usage(**changes))
+    reading = codex.read()
+    assert reading.plan == plan
+    assert reading.failure is None
+
+
 @pytest.mark.parametrize("balance", ["many", "NaN"])
 def test_an_unreadable_balance_keeps_the_limits(app_server, balance):
     app_server.will(usage(credits={**BALANCE, "balance": balance}))

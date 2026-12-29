@@ -118,12 +118,21 @@ restart. It does not start when a variable is missing.
 - **While an old copy finishes a read**, for example after a pod delete, the new copy waits until the old one
   stops. Then it loads the state. The log shows `Waiting until the other copy of the service stops`.
 
-`checks.json` in `STATE_DIR` holds the time of the last request, the number of failures, the last numbers
-and the last alert of each limit, for each provider. When the service cannot write this file, it stops
-before it reads.
+`checks.json` in `STATE_DIR` holds the time of the last request, the number of failures, the last numbers,
+the last alert of each limit and the [history](#the-history-of-the-7-day-limit), for each provider. When the
+service cannot write this file, it stops before it reads.
 
 `lock` in `STATE_DIR` is an empty file. Only the copy of the service that locks it reads the providers. Never
 delete it while the service runs, because a second copy could then run at the same time.
+
+### The history of the 7-day limit
+
+The service keeps one point for every 2 hours of the current 7-day window, and sends the points as
+[`history`](../docs/push-message.md#history). A point is the highest percent that was read near it.
+
+- **A new window starts a new history.** The service waits for a second reading with the new reset time,
+  because one reading can be wrong. A reset time that shifts by 10 minutes or less changes nothing.
+- **When the provider gives no reset time**, the reading adds no point, and the message has no history.
 
 ### When the service sends an alert
 
@@ -290,7 +299,8 @@ take 2 minutes. If Claude hangs, the read can take 3 minutes.
 | `credits.left`, `credits.total` | The balance, and the total that it came from. Each is empty when it is not known. Codex never sends a total. |
 | `credits.unlimited` | True when Codex says that the credits have no limit. Then `left` is empty. Always false for Claude. |
 | `credits.failure` | Why the credits could not be read. The limits are still good. |
-| `failure` | Why the whole read failed. Then `limits` and `credits` are empty. |
+| `failure` | Why the whole read failed. Then `limits`, `credits` and `plan` are empty. |
+| `plan` | The name of the plan. For Claude, it comes from the login file, so after a change of plan the old name can stay until the next sign-in. For Codex, it comes with the limits and has the name that Codex shows. Empty when the plan is not known. |
 
 An amount has a `value` and a `unit`, such as `USD` or `credits`.
 
