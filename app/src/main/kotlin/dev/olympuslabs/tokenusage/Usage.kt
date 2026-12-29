@@ -36,15 +36,15 @@ data class Timer(val days: Long, val base: Long) {
     val format = if (days == 0L) "%s" else "${days}d %s"
 }
 
-fun parse(message: String, refuseBadCredits: Boolean = false): Map<String, Usage> {
+fun parse(message: String, refuseUnreadable: Boolean = false): Map<String, Usage> {
     val json = JSONObject(message)
-    return PROVIDERS.keys.filterNot(json::isNull).associateWith { usage(it, json.getJSONObject(it), refuseBadCredits) }
+    return PROVIDERS.keys.filterNot(json::isNull).associateWith { usage(it, json.getJSONObject(it), refuseUnreadable) }
 }
 
 fun merge(stored: String?, received: String): String {
     val new = JSONObject(received)
     val merged = JSONObject(stored ?: "{}")
-    for (provider in parse(received, refuseBadCredits = true).keys) {
+    for (provider in parse(received, refuseUnreadable = true).keys) {
         val entry = new.getJSONObject(provider)
         val kept = merged.optJSONObject(provider)
         if (kept != null && entry.isNull("read_at")) {
@@ -57,17 +57,12 @@ fun merge(stored: String?, received: String): String {
     return merged.toString()
 }
 
-private fun usage(provider: String, json: JSONObject, refuseBadCredits: Boolean): Usage {
+private fun usage(provider: String, json: JSONObject, refuseUnreadable: Boolean): Usage {
     val readAt = json.time("read_at")
     val limits = if (readAt == null) emptyList() else json.getJSONArray("limits").let { limits ->
-        List(limits.length()) { limit(limits.getJSONObject(it)) }
-    }.filter { it.windowMinutes in WINDOWS }.sortedBy { it.windowMinutes }
-    val creditLine = try {
-        json.optJSONObject("credits")?.let { creditLine(provider, it) }
-    } catch (error: JSONException) {
-        if (refuseBadCredits) throw error
-        null
-    }
+        List(limits.length()) { index -> orNull(refuseUnreadable) { limit(limits.getJSONObject(index)) } }
+    }.filterNotNull().filter { it.windowMinutes in WINDOWS }.sortedBy { it.windowMinutes }
+    val creditLine = orNull(refuseUnreadable) { json.optJSONObject("credits")?.let { creditLine(provider, it) } }
     return Usage(
         readAt,
         limits,
@@ -75,6 +70,13 @@ private fun usage(provider: String, json: JSONObject, refuseBadCredits: Boolean)
         json.time("next_try_at"),
         creditLine?.takeIf { limits.any { it.percent == 100 } },
     )
+}
+
+private fun <T> orNull(refuseUnreadable: Boolean, read: () -> T?): T? = try {
+    read()
+} catch (error: JSONException) {
+    if (refuseUnreadable) throw error
+    null
 }
 
 private fun creditLine(provider: String, credits: JSONObject): CreditLine? {
@@ -93,14 +95,16 @@ private fun creditLine(provider: String, credits: JSONObject): CreditLine? {
 }
 
 private fun JSONObject.amount(name: String) = optJSONObject(name)?.let {
-    val value = it.getDouble("value")
-    if (!value.isFinite()) throw JSONException("The amount $name is not a finite number")
-    Amount(value, it.getString("unit"))
+    Amount(it.finite("value"), it.getString("unit"))
+}
+
+private fun JSONObject.finite(name: String) = getDouble(name).also {
+    if (!it.isFinite()) throw JSONException("The $name is not a finite number")
 }
 
 fun limit(json: JSONObject) = Limit(
     json.getInt("window_minutes"),
-    percent(json.getDouble("percent")),
+    percent(json.finite("percent")),
     json.time("resets_at"),
 )
 

@@ -62,6 +62,7 @@ class AlertTest {
             """{"window_minutes": 300, "percent": 90.0}""",
             """{"provider": "claude", "percent": 90.0}""",
             """{"provider": "claude", "window_minutes": 300}""",
+            """{"provider": "claude", "window_minutes": 300, "percent": "NaN"}""",
         )
         for (alert in unreadable) {
             assertThrows(alert, JSONException::class.java) { alertIn(mapOf("alert" to alert)) }
