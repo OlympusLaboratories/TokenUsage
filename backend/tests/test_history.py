@@ -1,4 +1,6 @@
-from tokenusage.history import add, with_history
+import pytest
+
+from tokenusage.history import add, add_five_hour, with_history
 
 MINUTE = 60
 HOUR = 60 * MINUTE
@@ -89,6 +91,12 @@ def test_an_earlier_history_is_never_changed():
     assert first == {"start": START, "percents": [3.0]}
 
 
+def test_a_whole_percent_is_sent_without_a_fraction():
+    history = {"start": START, "percents": [100.0, None, 0, 1.5]}
+    _, week = with_history(usage(START, 3.0), history)["limits"]
+    assert str(week["history"]["percents"]) == "[100, None, 0, 1.5]"
+
+
 def test_only_the_7_day_limit_gets_the_history():
     history = after(usage(START, 3.0))
     session, week = with_history(usage(START, 3.0), history)["limits"]
@@ -127,3 +135,95 @@ def test_a_provider_without_numbers_has_no_history():
     failed = {"failure": {"kind": "login", "reason": "Codex refused the login"}}
     assert with_history(failed, None) == failed
     assert with_history(failed, after(usage(START, 3.0))) == failed
+
+
+def session(read_at, percent, start=START):
+    five_hour = {"window_minutes": 300, "percent": percent, "resets_at": start + 5 * HOUR}
+    return {"read_at": read_at, "limits": [five_hour]}
+
+
+def windows_after(*usages, windows=()):
+    windows = list(windows)
+    for each in usages:
+        windows = add_five_hour(windows, each)
+    return windows
+
+
+def test_each_hour_of_a_5_hour_window_keeps_its_highest_percent():
+    readings = [
+        session(START, 0.4),
+        session(START + 5 * MINUTE, 3.0),
+        session(START + 59 * MINUTE, 20.4),
+        session(START + HOUR, 21.0),
+        session(START + 4 * HOUR, 90.0),
+        session(START + 5 * HOUR - 1, 97.6),
+        session(START + 5 * HOUR + 5 * MINUTE, 97.0),
+    ]
+    assert windows_after(*readings) == [[START, [20, 21, 0, 0, 98]]]
+
+
+def test_a_reset_starts_a_new_window_also_within_the_same_hour():
+    new = START + 5 * HOUR + 20 * MINUTE
+    readings = [session(new - 25 * MINUTE, 90.0), session(new + 5 * MINUTE, 3.0, new)]
+    assert windows_after(*readings) == [[START, [0, 0, 0, 0, 90]], [new, [3]]]
+
+
+@pytest.mark.parametrize("percent", [0.0, 0.5, -5.0, float("nan")])
+@pytest.mark.parametrize("start", [START, START + 3 * HOUR])
+def test_a_reading_without_5_hour_use_adds_nothing(percent, start):
+    before = windows_after(session(START, 40.0))
+    assert add_five_hour(before, session(START + 3 * HOUR, percent, start)) == before
+
+
+def test_a_5_hour_limit_without_a_reset_time_or_a_missing_one_adds_nothing():
+    before = windows_after(session(START, 40.0))
+    timeless = {"read_at": START, "limits": [{"window_minutes": 300, "percent": 41.0}]}
+    assert add_five_hour(before, timeless) == before
+    absent = {"read_at": START, "limits": usage(START, 3.0)["limits"][1:]}
+    assert add_five_hour(before, absent) == before
+    assert add_five_hour([], absent) == []
+
+
+def test_an_infinite_percent_counts_as_100():
+    assert windows_after(session(START, float("inf"))) == [[START, [100]]]
+
+
+def test_a_5_hour_reset_time_that_shifts_by_minutes_keeps_the_window():
+    readings = [
+        session(START + HOUR, 10.0),
+        session(START + 2 * HOUR, 20.0, START + 10 * MINUTE),
+        session(START + 3 * HOUR, 30.0, START - 10 * MINUTE),
+    ]
+    assert windows_after(*readings) == [[START, [0, 10, 20, 30]]]
+
+
+def test_only_the_newest_35_windows_are_kept():
+    starts = [START + number * 5 * HOUR for number in range(40)]
+    windows = windows_after(*(session(start, 5.0, start) for start in starts))
+    assert [start for start, _ in windows] == starts[5:]
+
+
+def test_an_earlier_list_of_windows_is_never_changed():
+    first = windows_after(session(START, 3.0))
+    windows_after(session(START, 9.0), session(START + HOUR, 10.0), windows=first)
+    assert first == [[START, [3]]]
+
+
+def test_the_history_has_the_5_hour_windows_that_overlap_the_week():
+    windows = [
+        [START - 5 * HOUR, [9]],
+        [START - 5 * HOUR + 1, [8]],
+        [START + 90, [7, 0, 6]],
+        [START + WEEK - MINUTE, [5]],
+        [START + WEEK, [4]],
+    ]
+    history = after(usage(START, 3.0))
+    _, week = with_history(usage(START, 3.0), history, windows)["limits"]
+    assert week["history"] == {
+        "start": START,
+        "step_minutes": 120,
+        "percents": [3.0],
+        "five_hour": [[-300, 8], [1, 7, 0, 6], [10079, 5]],
+    }
+    _, without = with_history(usage(START, 3.0), history, windows[:1])["limits"]
+    assert "five_hour" not in without["history"]

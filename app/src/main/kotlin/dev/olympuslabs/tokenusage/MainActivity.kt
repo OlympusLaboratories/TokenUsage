@@ -108,9 +108,10 @@ class MainActivity : Activity() {
             getString(R.string.no_history)
         } else {
             val even = evenPercent(history.start, limit.windowMinutes, now)
-            graph.show(history, limit.windowMinutes, getColor(providerColor(provider)))
+            graph.show(history, limit.windowMinutes, getColor(providerColor(provider)), now)
             graph.contentDescription = getString(R.string.graph, PROVIDERS[provider], limit.percent, even)
-            getString(R.string.even_use, even)
+            val names = if (history.fiveHour.isEmpty()) "" else getString(R.string.two_lines) + " "
+            names + getString(R.string.even_use, even)
         }
     }
 

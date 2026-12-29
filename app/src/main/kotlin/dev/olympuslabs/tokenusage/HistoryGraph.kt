@@ -12,12 +12,14 @@ import java.time.ZoneId
 
 class HistoryGraph(context: Context, attributes: AttributeSet) : View(context, attributes) {
     private var lines = emptyList<List<Point>>()
+    private var fiveHourLines = emptyList<List<Point>>()
     private var days = emptyList<Day>()
     private val grid = stroke(R.color.track, 1f)
     private val even = stroke(R.color.text_secondary, 1.5f).apply {
         pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
     }
     private val used = stroke(R.color.text, 2.5f)
+    private val fiveHourUsed = stroke(R.color.text, 1f)
     private val area = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
@@ -26,8 +28,9 @@ class HistoryGraph(context: Context, attributes: AttributeSet) : View(context, a
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
     }
 
-    fun show(history: History, windowMinutes: Int, color: Int) {
+    fun show(history: History, windowMinutes: Int, color: Int, now: Long) {
         lines = lines(history, windowMinutes)
+        fiveHourLines = fiveHourLines(history, windowMinutes, now)
         days = days(history.start, windowMinutes, ZoneId.systemDefault())
         used.color = color
         area.color = color
@@ -57,11 +60,18 @@ class HistoryGraph(context: Context, attributes: AttributeSet) : View(context, a
             if (day.noon in 0f..1f) canvas.drawText(day.name, x(day.noon), this.height - dp(2f), label)
         }
         canvas.drawLine(x(0f), y(0f), x(1f), y(1f), even)
-        for (line in lines) {
+        fun draw(line: List<Point>, paint: Paint) {
             path.rewind()
             path.moveTo(x(line.first().x), y(line.first().y))
             line.forEach { path.lineTo(x(it.x), y(it.y)) }
-            canvas.drawPath(path, used)
+            canvas.drawPath(path, paint)
+        }
+        canvas.save()
+        canvas.clipRect(left, 0f, left + width, this.height.toFloat())
+        fiveHourLines.forEach { draw(it, fiveHourUsed) }
+        canvas.restore()
+        for (line in lines) {
+            draw(line, used)
             path.lineTo(x(line.last().x), bottom)
             path.lineTo(x(line.first().x), bottom)
             canvas.drawPath(path, area)

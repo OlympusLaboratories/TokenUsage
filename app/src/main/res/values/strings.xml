@@ -23,6 +23,7 @@
     <string name="credit">Credit</string>
     <string name="reset_passed">Reset passed</string>
     <string name="week">This week</string>
+    <string name="two_lines">The thick line is the 7-day limit. The thin line is the 5-hour limit.</string>
     <string name="even_use">The dashed line is even use: %d%% by now.</string>
     <string name="graph">Graph of this week for %1$s: %2$d%% used. Even use is %3$d%%.</string>
     <string name="no_history">The graph fills with the next readings.</string>

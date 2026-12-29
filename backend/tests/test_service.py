@@ -367,6 +367,10 @@ def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
             {"claude": CHECKS | {"history": HISTORY | {"percents": ["1"]}}, "codex": CHECKS}
         ),
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"history": HISTORY | {"next_start": ""}}}),
+        json.dumps({"claude": CHECKS | {"five_hour": None}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"five_hour": [START]}}),
+        json.dumps({"claude": CHECKS | {"five_hour": [[START, None]]}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"five_hour": [[START, ["1"]]]}}),
     ],
 )
 def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):
@@ -467,8 +471,42 @@ def test_a_state_from_before_the_alerts_keeps_its_numbers(backend):
     assert usages(backend)[0]["claude"]["read_at"] == START
 
 
+def test_a_state_from_before_the_5_hour_windows_keeps_its_history_and_alerts(backend):
+    before = CHECKS | {"history": HISTORY, "alerted": {"300": START + 7200}}
+    state = {"claude": before, "codex": before}
+    (backend.folder / "checks.json").write_text(json.dumps(state))
+    backend.results["claude"] = [at(95.0) + at(2.0, 10080, 7 * DAY)]
+    backend.run(1)
+    assert week(usages(backend)[0]["claude"])["history"] == {
+        "start": START,
+        "step_minutes": 120,
+        "percents": [2.0, 1.0],
+        "five_hour": [[-180, 0, 0, 0, 95]],
+    }
+    assert not alerts(backend)
+
+
 def week(usage):
     return usage["limits"][-1]
+
+
+def test_the_5_hour_windows_grow_through_failures_resets_and_restarts(backend):
+    def both(percent, seconds):
+        return at(percent, 300, seconds) + at(50.0, 10080, 6 * DAY)
+
+    reset = at(0.0, 300)[0]
+    backend.results["claude"] = [both(80.0, 600), LIMITED]
+    backend.run(2)
+    idle = (replace(reset, resets_at=None), *at(50.0, 10080, 6 * DAY))
+    backend.results["claude"] = [idle, both(6.0, 600 + 5 * 3600)]
+    backend.run(2)
+    old = [DAY // 60 - 290, 0, 0, 0, 0, 80]
+    first, failed, waiting, new = (
+        week(usage["claude"])["history"]["five_hour"] for usage in usages(backend)
+    )
+    assert first == failed == waiting == [old]
+    assert new == [old, [DAY // 60 + 10, 6]]
+    assert "five_hour" not in week(usages(backend)[0]["codex"]).get("history", {})
 
 
 def test_the_history_grows_through_failures_and_restarts(backend):
@@ -492,22 +530,30 @@ def test_an_alert_has_no_history(backend):
     assert "history" not in alerts(backend)[0]
 
 
-def test_the_largest_message_fits(backend):
+@pytest.mark.parametrize("percent", [99.1, 100.0])
+def test_the_largest_message_fits(backend, percent):
     money = Amount(Decimal("12345.67"), "USD")
     reason = Failure("unavailable", "Claude sent an answer that cannot be read")
     credits = Credits(money, money, money, money, failure=reason)
     ends_at = datetime.fromtimestamp(START + 60, UTC)
-    limits = Limit(300, 99.123456789, ends_at), Limit(10080, 99.123456789, ends_at)
+    window_ends_at = datetime.fromtimestamp(START + 60 + 3 * 3600, UTC)
+    limits = Limit(300, 99.123456789, window_ends_at), Limit(10080, 99.123456789, ends_at)
     largest = Reading("claude", ends_at, limits, credits, plan="Business Premium")
     start = START + 60 - 7 * DAY
-    checks = CHECKS | {"history": {"start": start, "percents": [99.1] * 84}}
+    windows = [[start - 4 * 3600 + number * 5 * 3600, [100] * 5] for number in range(35)]
+    checks = CHECKS | {
+        "history": {"start": start, "percents": [percent] * 84},
+        "five_hour": windows,
+    }
     state = {"claude": checks, "codex": checks}
     (backend.folder / "checks.json").write_text(json.dumps(state))
     backend.results = {provider: [largest, reason] for provider in backend.requests}
     backend.run(2)
     message = backend.messages[-1]["data"]
     assert all("failure" in usage for usage in json.loads(message["usage"]).values())
-    assert len(week(json.loads(message["usage"])["codex"])["history"]["percents"]) == 85
+    history = week(json.loads(message["usage"])["codex"])["history"]
+    assert len(history["percents"]) == 85
+    assert [len(window) for window in history["five_hour"]] == [6] * 35
     assert len("usage" + message["usage"]) <= 4096
 
 
