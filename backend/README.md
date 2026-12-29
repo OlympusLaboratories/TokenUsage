@@ -322,11 +322,13 @@ An amount has a `value` and a `unit`, such as `USD` or `credits`.
 A failure has a `kind`, a short `reason` and `retry_after_seconds`:
 
 - `login`: there is no login, it ended and was not renewed, or the provider refused it.
-- `rate_limited`: the provider answered 429. If it sent a `Retry-After`, as seconds or as a date,
-  `retry_after_seconds` holds the wait in seconds. It is always empty for Codex, which does not pass it
-  on. The reader never tries again by itself.
+- `rate_limited`: the provider answered 429.
 - `unavailable`: there was no answer, the answer cannot be read, or it was another error. An HTTP 403 is
   `login` for Claude and `unavailable` for Codex, because Codex treats only 401 as a refused login.
+
+For Claude, `retry_after_seconds` holds the wait in seconds when an HTTP error other than 401 and 403 has a
+`Retry-After`, as seconds or as a date. It is always empty for Codex, which does not pass it on. The reader
+never tries again by itself.
 
 ## Compare the readers with the providers' own pages
 

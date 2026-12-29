@@ -111,10 +111,10 @@ def http_failure(error, login):
         if login.ended():
             return "login", "The Claude login ended and was not renewed"
         return "login", "Claude refused the login"
+    wait = retry_after_seconds(error.headers.get("Retry-After", ""))
     if error.code == 429:
-        wait = retry_after_seconds(error.headers.get("Retry-After", ""))
         return "rate_limited", "Claude limits how often usage can be read", wait
-    return "unavailable", f"Claude answered HTTP {error.code}"
+    return "unavailable", f"Claude answered HTTP {error.code}", wait
 
 
 def parsed(parse, body):

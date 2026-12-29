@@ -199,7 +199,7 @@ def test_a_money_balance_gives_the_amount_left(service):
     ("answer", "failure"),
     [
         ((200, {}), Failure("unavailable", "Claude sent an answer that cannot be read")),
-        ((500, {}), Failure("unavailable", "Claude answered HTTP 500")),
+        ((500, {}), Failure("unavailable", "Claude answered HTTP 500", 600)),
         ((429, {}), Failure("rate_limited", "Claude limits how often usage can be read", 600)),
     ],
 )
@@ -231,6 +231,7 @@ def test_an_unreadable_balance_keeps_the_limits_and_the_amount_spent(
             Failure("rate_limited", "Claude limits how often usage can be read"),
         ),
         ((503, {}), None, Failure("unavailable", "Claude answered HTTP 503")),
+        ((503, {}), "3600", Failure("unavailable", "Claude answered HTTP 503", 3600)),
         (
             (200, b"<html>"),
             None,
