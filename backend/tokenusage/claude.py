@@ -91,7 +91,8 @@ def ask(path, login, parse):
         with opener.open(request, timeout=ANSWER_SECONDS) as answer:
             body = answer.read()
     except urllib.error.HTTPError as error:
-        raise ReadError(*http_failure(error, login)) from None
+        with error:
+            raise ReadError(*http_failure(error, login)) from None
     except OSError, HTTPException, ValueError:
         raise ReadError("unavailable", "Claude did not answer") from None
     return parsed(parse, parsed(json.loads, body))
