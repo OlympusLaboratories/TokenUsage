@@ -1,9 +1,13 @@
 name: Android CI
 
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: ['backend/**']
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -21,4 +25,4 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - run: git diff --quiet HEAD^ HEAD -- ':!backend' || ./gradlew build
+      - run: if [ "$GITHUB_EVENT_NAME" = push ] || ! git diff --quiet HEAD^ HEAD -- ':!backend'; then ./gradlew build; fi
