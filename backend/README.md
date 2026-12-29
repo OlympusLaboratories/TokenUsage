@@ -105,8 +105,8 @@ restart. It does not start when a variable is missing.
 
 - **After a good read**, the next read is 5 minutes after the end of the round.
 - **After a failed read**, the provider waits 5, then 10, then 15 minutes. A longer `Retry-After` wins,
-  rounded up to a multiple of 5 minutes. A good read returns to 5 minutes. The other provider is not
-  affected.
+  rounded up to a multiple of 5 minutes. A `Retry-After` of more than 1 day is not used. A good read
+  returns to 5 minutes. The other provider is not affected.
 - **After a `login` failure**, the provider waits 5 minutes. The number of earlier failures stays the same.
 - **When only the credits fail**, the read is a good read. A `Retry-After` for the credits is not used.
 - **While a provider waits**, every message still has its last numbers, the reason and the next try.
@@ -327,8 +327,8 @@ A failure has a `kind`, a short `reason` and `retry_after_seconds`:
   `login` for Claude and `unavailable` for Codex, because Codex treats only 401 as a refused login.
 
 For Claude, `retry_after_seconds` holds the wait in seconds when an HTTP error other than 401 and 403 has a
-`Retry-After`, as seconds or as a date. It is always empty for Codex, which does not pass it on. The reader
-never tries again by itself.
+`Retry-After` of 1 day at most, as seconds or as a date. It is always empty for Codex, which does not pass it
+on. The reader never tries again by itself.
 
 ## Compare the readers with the providers' own pages
 
