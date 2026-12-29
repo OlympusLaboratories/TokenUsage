@@ -8,7 +8,9 @@ from contextlib import suppress
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
+from math import ceil
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote
@@ -19,6 +21,7 @@ API = "https://api.anthropic.com/api/oauth"
 WINDOW_MINUTES = {"session": 5 * 60, "weekly_all": 7 * 24 * 60}
 ANSWER_SECONDS = 20
 RENEWAL_SECONDS = 120
+LONGEST_RETRY_AFTER_SECONDS = 999_999_999
 
 
 class ReadError(Exception):
@@ -59,14 +62,27 @@ def renewed_login():
     return stored_login()
 
 
+def seconds_until(date):
+    moment = parsedate_to_datetime(date)
+    left = moment.replace(tzinfo=moment.tzinfo or UTC) - datetime.now(UTC)
+    return max(ceil(left.total_seconds()), 0)
+
+
+def retry_after_seconds(value):
+    try:
+        seconds = int(value) if value.isdecimal() else seconds_until(value)
+    except ValueError:
+        return None
+    return seconds if seconds <= LONGEST_RETRY_AFTER_SECONDS else None
+
+
 def http_failure(error, login):
     if error.code in (401, 403):
         if login.ended():
             return "login", "The Claude login ended and was not renewed"
         return "login", "Claude refused the login"
     if error.code == 429:
-        seconds = error.headers.get("Retry-After", "")
-        wait = int(seconds) if seconds.isdecimal() and len(seconds) < 10 else None
+        wait = retry_after_seconds(error.headers.get("Retry-After", ""))
         return "rate_limited", "Claude limits how often usage can be read", wait
     return "unavailable", f"Claude answered HTTP {error.code}"
 

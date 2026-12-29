@@ -1,7 +1,7 @@
 import json
 import time
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -223,6 +223,40 @@ def test_a_failed_read_returns_a_reason_and_no_numbers(service, answer, retry_af
     assert reading.limits == ()
     assert reading.credits is None
     assert service.calls == {"/usage": 1}
+
+
+@pytest.mark.parametrize(
+    "date_format",
+    [
+        "%a, %d %b %Y %H:%M:%S GMT",
+        "%a, %d %b %Y %H:%M:%S -0000",
+        "%A, %d-%b-%y %H:%M:%S GMT",
+        "%a %b %e %H:%M:%S %Y",
+    ],
+)
+def test_a_retry_after_date_becomes_seconds_from_now(service, date_format):
+    date = datetime.now(UTC) + timedelta(minutes=20)
+    service.headers = {"Retry-After": date.strftime(date_format)}
+    service.answers["/usage"] = (429, {})
+    assert 1190 <= claude.read().failure.retry_after_seconds <= 1200
+
+
+@pytest.mark.parametrize(
+    ("date", "seconds"),
+    [
+        ("Thu, 01 Jan 1970 00:00:00 GMT", 0),
+        ("Fri, 31 Dec 9999 23:59:59 GMT", None),
+        ("Fri, 31 Dec 10000 23:59:59 GMT", None),
+        ("Tue, 30 Feb 2027 10:00:00 GMT", None),
+        ("Fri, 31 Dec 2027 23:59:59 +9999", None),
+        ("soon", None),
+    ],
+)
+def test_an_unusual_retry_after_date_is_safe(service, date, seconds):
+    service.headers = {"Retry-After": date}
+    service.answers["/usage"] = (429, {})
+    failure = Failure("rate_limited", "Claude limits how often usage can be read", seconds)
+    assert claude.read().failure == failure
 
 
 def test_no_answer_is_a_failure(service, monkeypatch):
