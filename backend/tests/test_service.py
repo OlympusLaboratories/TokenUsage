@@ -355,6 +355,7 @@ def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"usage": []}}),
         json.dumps({"claude": CHECKS | {"alerted": None}, "codex": CHECKS}),
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"alerted": []}}),
+        json.dumps({"claude": CHECKS | {"alerted": {"300": None}}, "codex": CHECKS}),
     ],
 )
 def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):

@@ -44,9 +44,10 @@ def stored(checks):
             "requested_at": int() | float() | None,
             "failures": int(),
             "usage": dict(),
-            "alerted": dict(),
+            "alerted": dict() as alerted,
         } as known:
-            return known
+            if all(isinstance(at, int | float) for at in alerted.values()):
+                return known
     raise ValueError
 
 
