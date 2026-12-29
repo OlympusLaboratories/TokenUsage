@@ -4,6 +4,7 @@ import os
 import signal
 import time
 from datetime import UTC, datetime
+from fcntl import LOCK_EX, LOCK_NB, flock
 from math import ceil
 from pathlib import Path
 from select import select
@@ -19,6 +20,7 @@ from tokenusage.state import save
 READERS = {"claude": claude.read, "codex": codex.read}
 CHECK_SECONDS = 5 * 60
 LONGEST_BACKOFF_CHECKS = 3
+LOCK_CHECK_SECONDS = 1
 REPLACEABLE = {"priority": "normal", "collapse_key": "usage"}
 
 log = logging.getLogger("tokenusage")
@@ -42,9 +44,10 @@ def stored(checks):
             "requested_at": int() | float() | None,
             "failures": int(),
             "usage": dict(),
-            "alerted": dict(),
+            "alerted": dict() as alerted,
         } as known:
-            return known
+            if all(isinstance(at, int | float) for at in alerted.values()):
+                return known
     raise ValueError
 
 
@@ -125,7 +128,7 @@ def send_alerts(provider, state, file, faults, stopping):
             save(file, state)
 
 
-def run(stopping):
+def check_in_rounds(stopping):
     folder, *push_files = (
         os.environ[name] for name in ("STATE_DIR", "FIREBASE_KEY_FILE", "PUSH_ID_FILE")
     )
@@ -151,6 +154,24 @@ def run(stopping):
             if "failure" not in usage["claude"]:
                 faults.warn_before_claude_sign_in_ends(claude.sign_in_ends_at())
         wait = CHECK_SECONDS
+
+
+def take(lock):
+    try:
+        flock(lock, LOCK_EX | LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def run(stopping):
+    with Path(os.environ["STATE_DIR"], "lock").open("w") as lock:
+        if not take(lock):
+            log.info("Waiting until the other copy of the service stops")
+        while not take(lock):
+            if stopping.wait(LOCK_CHECK_SECONDS):
+                return
+        check_in_rounds(stopping)
 
 
 if __name__ == "__main__":

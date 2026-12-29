@@ -78,8 +78,9 @@ The service reads both usages about every 5 minutes. After each round it sends o
    docker logs -f tokenusage
    ```
 
-**While the service runs, never start a reader by hand or a second copy of the service.** The service does
-not know about those reads, so a provider can be asked twice within 5 minutes.
+**While the service runs, never start a reader by hand, and never start a second copy of the service on
+another volume.** The service does not know about those reads, so a provider can be asked twice within 5
+minutes. A second copy on the same volume reads nothing until the first one stops.
 
 To stop the service, give it time to finish a read. A forced stop can lose the Codex login.
 
@@ -114,10 +115,15 @@ restart. It does not start when a variable is missing.
   unless Google [rejected the push ID](#when-something-is-broken).
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
+- **While an old copy finishes a read**, for example after a pod delete, the new copy waits until the old one
+  stops. Then it loads the state. The log shows `Waiting until the other copy of the service stops`.
 
 `checks.json` in `STATE_DIR` holds the time of the last request, the number of failures, the last numbers
 and the last alert of each limit, for each provider. When the service cannot write this file, it stops
 before it reads.
+
+`lock` in `STATE_DIR` is an empty file. Only the copy of the service that locks it reads the providers. Never
+delete it while the service runs, because a second copy could then run at the same time.
 
 ### When the service sends an alert
 
