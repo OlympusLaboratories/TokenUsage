@@ -15,6 +15,7 @@ private const val MINUTE = 60 * SECOND
 private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
 private const val NOW = 1_798_344_000L * SECOND
+private val NOT_FINITE = listOf("NaN", "Infinity", "-Infinity", "1e999")
 
 class UsageTest {
     private fun limit(windowMinutes: Int, percent: Double, resetsAt: Long? = null) =
@@ -33,6 +34,9 @@ class UsageTest {
 
     private fun withCredits(provider: String, credits: String, limit: String = limit(10080, 100.0)) =
         """{"$provider": {"read_at": ${NOW / SECOND}, "limits": [$limit], "credits": $credits}}"""
+
+    private fun withPercent(value: String) =
+        """{"claude": ${reading("""{"window_minutes": 300, "percent": "$value"}""", limit(10080, 7.0))}}"""
 
     private fun creditLine(message: String) = parse(message).values.single().creditLine
 
@@ -138,12 +142,28 @@ class UsageTest {
 
     @Test
     fun aCreditAmountThatIsNotAFiniteNumberIsRefusedAtAnyPercent() {
-        for (value in listOf("NaN", "Infinity", "-Infinity", "1e999", "much")) {
+        for (value in NOT_FINITE + "much") {
             for (name in listOf("left", "total", "spent", "cap")) {
                 for (percent in listOf(42.0, 100.0)) {
                     val message = withCredits("claude", """{"$name": ${amount(value)}}""", limit(10080, percent))
                     assertThrows("$name $value $percent", JSONException::class.java) { merge(null, message) }
                 }
+            }
+        }
+    }
+
+    @Test
+    fun aPercentThatIsNotAFiniteNumberIsRefused() {
+        for (value in NOT_FINITE) {
+            assertThrows(value, JSONException::class.java) { merge(null, withPercent(value)) }
+        }
+    }
+
+    @Test
+    fun aSavedPercentThatIsNotAFiniteNumberLosesOnlyItsBar() {
+        for (value in NOT_FINITE) {
+            for (message in listOf(withPercent(value), merge(withPercent(value), """{"claude": ${failed("login", NOW)}}"""))) {
+                assertEquals(value, listOf(Limit(10080, 7, null)), parse(message).getValue("claude").limits)
             }
         }
     }
