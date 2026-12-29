@@ -41,9 +41,11 @@ CASES = (
     (
         "Both providers work",
         lambda: {"claude": reading(42, 31), "codex": reading(8, 63)},
-        "Claude: 5-hour 42% and 7-day 31%. Codex: 5-hour 8% and 7-day 63%.\n"
-        "The age of each provider counts up from 00:00.\n"
-        "The time left counts down from 2:31:00 for 5-hour and from 6d 19:00:00 for 7-day.",
+        (
+            "Claude: 5-hour 42% and 7-day 31%. Codex: 5-hour 8% and 7-day 63%.\n"
+            "The age of each provider counts up from 00:00.\n"
+            "The time left counts down from 2:31:00 for 5-hour and from 6d 19:00:00 for 7-day."
+        ),
     ),
     (
         "Codex has no 5-hour limit",
@@ -61,9 +63,11 @@ CASES = (
             "claude": reading(42, 31, minutes_ago=5) | failure("rate_limited", "Too many reads"),
             "codex": reading(10, 64),
         },
-        "Claude keeps 42% and 31%, with an age of about 05:00.\n"
-        "Below its name are the words Rate limited, and Next try in, counting down from 04:00.\n"
-        "Codex shows the new numbers 10% and 64%.",
+        (
+            "Claude keeps 42% and 31%, with an age of about 05:00.\n"
+            "Below its name are the words Rate limited, and Next try in, counting down from 04:00.\n"
+            "Codex shows the new numbers 10% and 64%."
+        ),
     ),
     (
         "The Codex read failed, and the message has no numbers for it",
@@ -71,8 +75,10 @@ CASES = (
             "claude": reading(43, 32),
             "codex": failure("login", "Codex refused the login"),
         },
-        "Codex keeps 10% and 64%. Its age goes on, and below its name is Codex refused the login.\n"
-        "Claude shows 43% and 32%, and Rate limited is gone.",
+        (
+            "Codex keeps 10% and 64%. Its age goes on, and below its name is Codex refused the login.\n"
+            "Claude shows 43% and 32%, and Rate limited is gone."
+        ),
     ),
     (
         "Credits pay for both providers",
@@ -80,9 +86,11 @@ CASES = (
             "claude": reading(100, 62) | {"credits": CLAUDE_BALANCE | {"total": amount("100.00")}},
             "codex": reading(12, 100) | {"credits": CODEX_BALANCE},
         },
-        "All four bars, and a Credit line below the two bars of each provider.\n"
-        "Claude: a bar and 65% ($34.94 left of $100.00).\n"
-        "Codex: 1,250 credits left, with no bar.",
+        (
+            "All four bars, and a Credit line below the two bars of each provider.\n"
+            "Claude: a bar and 65% ($34.94 left of $100.00).\n"
+            "Codex: 1,250 credits left, with no bar."
+        ),
     ),
     (
         "Claude has no total, and Codex has a spending cap",
@@ -90,8 +98,10 @@ CASES = (
             "claude": reading(100, 62) | {"credits": CLAUDE_BALANCE},
             "codex": reading(12, 100) | {"credits": CODEX_BALANCE | CODEX_CAP},
         },
-        "Claude: $34.94 left, with no bar.\n"
-        "Codex: 1,250 credits left, with a bar that is about one third full.",
+        (
+            "Claude: $34.94 left, with no bar.\n"
+            "Codex: 1,250 credits left, with a bar that is about one third full."
+        ),
     ),
     (
         "The Claude balance cannot be read, and both providers fail",
@@ -103,9 +113,11 @@ CASES = (
             | {"credits": CODEX_BALANCE | CODEX_CAP}
             | failure("login", "Codex refused the login"),
         },
-        "Claude: Rate limited below its name, and $65.06 spent with no bar.\n"
-        "Codex: Codex refused the login below its name, and the same Credit line as before.\n"
-        "No line is cut off. If one is, make the widget larger.",
+        (
+            "Claude: Rate limited below its name, and $65.06 spent with no bar.\n"
+            "Codex: Codex refused the login below its name, and the same Credit line as before.\n"
+            "No line is cut off. If one is, make the widget larger."
+        ),
     ),
     (
         "Both providers are below 100% again",
@@ -121,10 +133,12 @@ CASES = (
             "claude": reading(95, 33, minutes_ago=11, five_hour_reset=2 * MINUTE),
             "codex": reading(11, 65, minutes_ago=11),
         },
-        "Claude 5-hour shows 95%, with less than 02:00 left. Now turn on airplane mode.\n"
-        "After about 1 minute, both ages start with the word Old and change colour.\n"
-        "After about 2 minutes, Claude 5-hour shows Reset passed. The other times go on.\n"
-        "Then turn off airplane mode.",
+        (
+            "Claude 5-hour shows 95%, with less than 02:00 left. Now turn on airplane mode.\n"
+            "After about 1 minute, both ages start with the word Old and change colour.\n"
+            "After about 2 minutes, Claude 5-hour shows Reset passed. The other times go on.\n"
+            "Then turn off airplane mode."
+        ),
     ),
 )
 
