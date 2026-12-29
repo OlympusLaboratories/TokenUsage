@@ -14,7 +14,7 @@ This command builds the app, runs Android lint and runs the unit tests. You need
 
 To open the project in Android Studio, use version 2026.2.2 or later.
 
-The same command runs on every pull request, in [`android-ci.yml`](.github/workflows/android-ci.yml).
+The same command runs on every pull request that changes a file outside [`backend/`](backend), in [`android-ci.yml`](.github/workflows/android-ci.yml).
 
 ### Install the app on a phone
 
