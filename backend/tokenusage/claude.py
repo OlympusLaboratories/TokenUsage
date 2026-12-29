@@ -37,13 +37,24 @@ class Login(NamedTuple):
         return self.ends_at <= time.time()
 
 
+def credentials():
+    text = Path(os.environ["CLAUDE_CONFIG_DIR"], ".credentials.json").read_text()
+    return json.loads(text)["claudeAiOauth"]
+
+
 def stored_login():
     try:
-        text = Path(os.environ["CLAUDE_CONFIG_DIR"], ".credentials.json").read_text()
-        login = json.loads(text)["claudeAiOauth"]
+        login = credentials()
         return Login(login["accessToken"], login["expiresAt"] / 1000)
     except OSError, LookupError, TypeError, ValueError:
         raise ReadError("login", "No Claude login was found") from None
+
+
+def sign_in_ends_at():
+    try:
+        return credentials()["refreshTokenExpiresAt"] / 1000
+    except OSError, LookupError, TypeError, ValueError:
+        return None
 
 
 def renewed_login():
@@ -107,7 +118,8 @@ def ask(path, login, parse):
         with opener.open(request, timeout=ANSWER_SECONDS) as answer:
             body = answer.read()
     except urllib.error.HTTPError as error:
-        raise ReadError(*http_failure(error, login)) from None
+        with error:
+            raise ReadError(*http_failure(error, login)) from None
     except OSError, HTTPException, ValueError:
         raise ReadError("unavailable", "Claude did not answer") from None
     return parsed(parse, parsed(json.loads, body))
