@@ -274,9 +274,19 @@ def test_a_retry_after_date_becomes_seconds_from_now(service, date_format):
     assert 1190 <= claude.read().failure.retry_after_seconds <= 1200
 
 
+def test_a_retry_after_date_more_than_a_day_away_is_not_used(service):
+    date = datetime.now(UTC) + timedelta(hours=25)
+    service.headers = {"Retry-After": date.strftime("%a, %d %b %Y %H:%M:%S GMT")}
+    service.answers["/usage"] = (429, {})
+    assert claude.read().failure.retry_after_seconds is None
+
+
 @pytest.mark.parametrize(
-    ("date", "seconds"),
+    ("retry_after", "seconds"),
     [
+        ("86400", 86400),
+        ("86401", None),
+        ("999999999", None),
         ("Thu, 01 Jan 1970 00:00:00 GMT", 0),
         ("Fri, 31 Dec 9999 23:59:59 GMT", None),
         ("Fri, 31 Dec 10000 23:59:59 GMT", None),
@@ -285,8 +295,8 @@ def test_a_retry_after_date_becomes_seconds_from_now(service, date_format):
         ("soon", None),
     ],
 )
-def test_an_unusual_retry_after_date_is_safe(service, date, seconds):
-    service.headers = {"Retry-After": date}
+def test_an_unusual_retry_after_is_safe(service, retry_after, seconds):
+    service.headers = {"Retry-After": retry_after}
     service.answers["/usage"] = (429, {})
     failure = Failure("rate_limited", "Claude limits how often usage can be read", seconds)
     assert claude.read().failure == failure
