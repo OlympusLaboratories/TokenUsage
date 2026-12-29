@@ -39,19 +39,32 @@ The push ID is a Firebase installation ID. To send to it, use the `fid` field of
 ### Add the widget
 
 1. On the phone, touch and hold an empty place on the home screen, then tap **Widgets**.
-2. Find **TokenUsage** and drag the widget to the home screen. To make it larger, touch and hold it, then drag its edge. Do this if a line is cut off, for example with large text.
+2. Find **TokenUsage** and drag the widget to the home screen. To change its size, touch and hold it, then drag its edge.
 
-The widget shows **No reading yet** until the first message arrives. After that, it shows the limits that each provider returned, with the percent used and the time left until the reset. On the right of each name is the age of the reading.
+The widget shows **No reading yet** until the first message arrives. After that, it shows your plan and the limits that each provider returned, with the percent used and the time left until the reset. **Updated** is the time of the newest reading. Tap the widget to open the app.
+
+| Size of the widget | What it shows |
+|---|---|
+| Two or more rows | Claude above Codex, with every line of the table below |
+| One row | Claude beside Codex. When there is not enough space for every limit, for example with large text or in a narrow widget, it shows only the limit of each provider that is closest to 100%. |
+
+When a tall widget has no space for every line, it also shows Claude beside Codex.
 
 | The widget shows | Meaning |
 |---|---|
-| **Old**, before the age | The reading is more than 12 minutes old |
-| **Rate limited** or another reason, below the name | The last check failed. The numbers are from the last good reading. |
-| **Next try in** | The time until the backend checks this provider again |
+| **Old** | The reading is more than 12 minutes old. The tall widget also shows the time of the reading. |
+| **Rate limited** or another reason, below the name | The last check failed. The numbers are from the last good reading. With Claude beside Codex, the widget shows only **Failed**. |
+| **Next try** | The time when the backend checks this provider again |
 | **Reset passed** | The limit was reset after this reading, so the percent is out of date |
-| **Credit**, below the bars | A limit is at 100% and credits pay for the work. The line shows [what is left or spent](docs/push-message.md#credits). |
+| **Credit**, below the bars | A limit is at 100% and credits pay for the work. The line shows [what is left or spent](docs/push-message.md#credits). A widget that shows only one limit of each provider has no credit line. |
 
-[`docs/push-message.md`](docs/push-message.md) defines the message that fills the widget.
+[`docs/push-message.md`](docs/push-message.md) defines the message that fills the widget and the app.
+
+### Use the app
+
+- **The graph** shows the use of the 7-day limit in this week, with one point for every 2 hours. The dashed line is even use, which reaches 100% at the reset. The graph has a gap when the backend had no reading.
+- **Theme**, under **Settings**, is **Match device**, **Light** or **Dark**. It changes the app and the widget.
+- **A notice at the top** shows when GitHub has a newer version. **Download** opens the [latest release](https://github.com/OlympusLaboratories/TokenUsage/releases/latest). The app looks for a new version each time it opens.
 
 ### Get an alert at 90%
 
@@ -65,7 +78,7 @@ An alert tells you that a limit reached 90%. The phone shows it as a notificatio
 
 [`send_test_messages.py`](tools/send_test_messages.py) sends test messages and tells you what the widget must show after each one. You need Python 3.9 or later, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and an account that can send messages in the Firebase project. The account also needs the permission `serviceusage.services.use` in that project, which the role **Service Usage Consumer** contains.
 
-1. Add the widget to the home screen, and keep the home screen open.
+1. Add the widget to the home screen, make it at least two rows tall, and keep the home screen open.
 2. On the computer, sign in.
 
    ```sh

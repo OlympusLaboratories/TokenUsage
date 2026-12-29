@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">TokenUsage</string>
     <string name="push_id">Push ID</string>
     <string name="push_id_missing">No push ID yet. The phone needs Google Play services and a network connection.</string>
     <string name="push_id_copy">Copy</string>
@@ -10,10 +11,27 @@
     <string name="limit_alert_channel">Limit alerts</string>
     <string name="widget_description">Claude and Codex usage limits</string>
     <string name="no_reading">No reading yet</string>
-    <string name="age">%s ago</string>
-    <string name="old_age">Old · %s ago</string>
+    <string name="no_reading_yet">No reading yet. Copy the push ID below and store it for the backend.</string>
+    <string name="updated">Updated %s</string>
+    <string name="resets_in">Resets in</string>
+    <string name="left">%s left</string>
+    <string name="old">Old</string>
+    <string name="old_since">Old, from %s</string>
+    <string name="failed">Failed</string>
     <string name="rate_limited">Rate limited</string>
-    <string name="next_try">Next try in %s</string>
+    <string name="next_try">Next try %s</string>
     <string name="credit">Credit</string>
     <string name="reset_passed">Reset passed</string>
+    <string name="week">This week</string>
+    <string name="even_use">The dashed line is even use: %d%% by now.</string>
+    <string name="graph">Graph of this week for %1$s: %2$d%% used. Even use is %3$d%%.</string>
+    <string name="no_history">The graph fills with the next readings.</string>
+    <string name="update">Version %1$s is available.\nYou have %2$s.</string>
+    <string name="download">Download</string>
+    <string name="settings">Settings</string>
+    <string name="theme">Theme</string>
+    <string name="theme_note">For the app and the widget</string>
+    <string name="theme_device">Match device</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
 </resources>

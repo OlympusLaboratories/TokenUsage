@@ -13,6 +13,7 @@ from google.auth.exceptions import GoogleAuthError
 
 from tokenusage import alert, claude, codex
 from tokenusage.faults import Faults
+from tokenusage.history import add, with_history
 from tokenusage.message import entry
 from tokenusage.reading import Failure, Reading
 from tokenusage.state import save
@@ -39,20 +40,25 @@ class StopSignal:
 
 
 def stored(checks):
-    match {"alerted": {}} | checks:
+    match {"alerted": {}, "history": None} | checks:
         case {
             "requested_at": int() | float() | None,
             "failures": int(),
             "usage": dict(),
             "alerted": dict() as alerted,
+            "history": {"start": int(), "percents": list()} | None as history,
         } as known:
-            if all(isinstance(at, int | float) for at in alerted.values()):
+            numbers = list(alerted.values())
+            if history:
+                numbers += [history.get("next_start", 0)]
+                numbers += [percent for percent in history["percents"] if percent is not None]
+            if all(isinstance(number, int | float) for number in numbers):
                 return known
     raise ValueError
 
 
 def load(file):
-    never = {"requested_at": 0, "failures": 0, "usage": {}, "alerted": {}}
+    never = {"requested_at": 0, "failures": 0, "usage": {}, "alerted": {}, "history": None}
     try:
         state = json.loads(file.read_text())
         return {provider: stored(state[provider]) for provider in READERS}
@@ -100,7 +106,13 @@ def check(provider, state, file):
     failures = before["failures"] + (failure.kind != "login") if failure else 0
     wait = checks_to_wait(failure, failures) * CHECK_SECONDS
     usage = entry(reading, before["usage"], int(now + wait))
-    state[provider] = before | {"requested_at": now, "failures": failures, "usage": usage}
+    history = before["history"] if failure else add(before["history"], usage)
+    state[provider] = before | {
+        "requested_at": now,
+        "failures": failures,
+        "usage": usage,
+        "history": history,
+    }
     save(file, state)
     result = f"{failure.kind}: {failure.reason}" if failure else "read"
     log.info("%s: %s. Next check in %d minutes", provider, result, wait // 60)
@@ -145,7 +157,10 @@ def check_in_rounds(stopping):
                 check(provider, state, file)
             else:
                 log.info("%s: not checked, because it is backing off", provider)
-        usage = {provider: checks["usage"] for provider, checks in state.items()}
+        usage = {
+            provider: with_history(checks["usage"], checks["history"])
+            for provider, checks in state.items()
+        }
         send("Message", faults, {"usage": json.dumps(usage)}, REPLACEABLE)
         for provider in READERS:
             send_alerts(provider, state, file, faults, stopping)

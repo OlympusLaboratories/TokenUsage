@@ -1,0 +1,129 @@
+from tokenusage.history import add, with_history
+
+MINUTE = 60
+HOUR = 60 * MINUTE
+WEEK = 7 * 24 * HOUR
+START = 1_798_171_200
+
+
+def usage(read_at, percent, start=START, **limit):
+    week = {"window_minutes": 10080, "percent": percent, "resets_at": start + WEEK} | limit
+    return {"read_at": read_at, "limits": [{"window_minutes": 300, "percent": 99.0}, week]}
+
+
+def after(*usages, history=None):
+    for each in usages:
+        history = add(history, each)
+    return history
+
+
+def test_each_point_keeps_the_highest_percent_near_it():
+    readings = [
+        usage(START + 5 * MINUTE, 0.0),
+        usage(START + 59 * MINUTE, 1.04),
+        usage(START + 61 * MINUTE, 1.5),
+        usage(START + 2 * HOUR, 7.0),
+        usage(START + 2 * HOUR + 5 * MINUTE, 0.0),
+        usage(START + 2 * HOUR + 10 * MINUTE, 7.0),
+        usage(START + 2 * HOUR + 15 * MINUTE, 0.0),
+    ]
+    assert after(*readings) == {"start": START, "percents": [1.0, 7.0]}
+
+
+def test_a_percent_that_is_no_number_never_stays_in_the_history():
+    readings = [usage(START, float("nan")), usage(START + 2 * HOUR, float("inf"))]
+    assert after(*readings)["percents"] == [0, 100]
+
+
+def test_a_gap_and_the_time_before_the_first_reading_have_no_percent():
+    readings = [usage(START + 4 * HOUR, 3.0), usage(START + 10 * HOUR, 5.0)]
+    assert after(*readings)["percents"] == [None, None, 3.0, None, None, 5.0]
+
+
+def test_a_reset_time_that_shifts_by_minutes_keeps_the_history():
+    readings = [usage(START + HOUR * 2, 3.0), usage(START + HOUR * 4, 4.0, START + 10 * MINUTE)]
+    assert after(*readings) == {"start": START, "percents": [None, 3.0, 4.0]}
+
+
+def test_one_reading_with_another_reset_time_changes_nothing():
+    now = START + 2 * HOUR
+    before = after(usage(now, 7.0))
+    wrong = after(usage(now + 5 * MINUTE, 0.0, now), history=before)
+    assert with_history(usage(now, 0.0), wrong) == with_history(usage(now, 0.0), before)
+    assert after(usage(now + 10 * MINUTE, 7.0), history=wrong) == before
+
+
+def test_a_second_reading_with_the_new_reset_time_starts_a_new_history():
+    new = START + WEEK
+    readings = [usage(new - HOUR, 80.0), usage(new + 5 * MINUTE, 0.0, new)]
+    assert after(*readings)["start"] == START
+    readings.append(usage(new + 10 * MINUTE, 1.0, new))
+    assert after(*readings) == {"start": new, "percents": [1.0]}
+
+
+def test_an_unused_window_that_moves_with_the_clock_stays_at_its_start():
+    times = [START + minutes * MINUTE for minutes in range(0, 24 * 60, 5)]
+    history = after(*(usage(time, 0.0, time) for time in times))
+    assert history["percents"] == [0]
+    assert times[-1] - history["start"] <= 20 * MINUTE
+
+
+def test_a_reading_without_a_reset_time_or_without_the_limit_adds_nothing():
+    history = after(usage(START, 3.0))
+    without = {"read_at": START, "limits": [{"window_minutes": 10080, "percent": 9.0}]}
+    assert add(history, without) == history
+    assert add(history, {"read_at": START, "limits": []}) == history
+    assert with_history(without, history) == without
+
+
+def test_a_reading_outside_the_window_adds_nothing():
+    history = after(usage(START, 3.0), usage(START + WEEK, 4.0))
+    assert (history["percents"][0], history["percents"][-1]) == (3.0, 4.0)
+    assert add(history, usage(START - 1, 9.0)) == history
+    assert add(history, usage(START + WEEK + 1, 9.0)) == history
+
+
+def test_an_earlier_history_is_never_changed():
+    first = after(usage(START, 3.0))
+    after(usage(START + 5 * MINUTE, 4.0), usage(START + 4 * HOUR, 5.0), history=first)
+    assert first == {"start": START, "percents": [3.0]}
+
+
+def test_only_the_7_day_limit_gets_the_history():
+    history = after(usage(START, 3.0))
+    session, week = with_history(usage(START, 3.0), history)["limits"]
+    assert "history" not in session
+    assert week["history"] == {"start": START, "step_minutes": 120, "percents": [3.0]}
+
+
+def test_only_the_first_of_two_7_day_limits_gets_the_history():
+    both = usage(START, 3.0)
+    both["limits"].append(both["limits"][1] | {"percent": 9.0})
+    _, first, second = with_history(both, after(both))["limits"]
+    assert first["history"]["percents"] == [3.0]
+    assert "history" not in second
+
+
+def test_a_new_window_gets_no_history_of_the_old_one():
+    new = START + WEEK
+    reset = usage(new + 5 * MINUTE, 0.0, new)
+    history = after(usage(new - HOUR, 80.0), reset)
+    assert with_history(reset, history) == reset
+    shifted = usage(new - HOUR, 80.0, START + 2 * HOUR)
+    assert "history" in with_history(shifted, history)["limits"][1]
+    too_far = usage(new - HOUR, 80.0, START + 2 * HOUR + 1)
+    assert with_history(too_far, history) == too_far
+
+
+def test_a_reset_time_that_creeps_with_the_clock_keeps_the_history():
+    history = None
+    for time in range(START, START + 24 * HOUR, 5 * MINUTE):
+        reading = usage(time, 0.0, time)
+        history = add(history, reading)
+        assert with_history(reading, history)["limits"][1]["history"]["percents"] == [0]
+
+
+def test_a_provider_without_numbers_has_no_history():
+    failed = {"failure": {"kind": "login", "reason": "Codex refused the login"}}
+    assert with_history(failed, None) == failed
+    assert with_history(failed, after(usage(START, 3.0))) == failed

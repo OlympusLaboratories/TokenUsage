@@ -44,6 +44,7 @@ def entry(reading, previous, next_try_at):
     return present(
         {
             "read_at": seconds(reading.read_at),
+            "plan": reading.plan,
             "limits": [limit_fields(limit) for limit in reading.limits],
             "credits": credit_fields(reading.credits),
             "next_try_at": next_try_at,

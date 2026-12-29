@@ -69,9 +69,9 @@ class Claude:
         self.calls = Counter()
         self.token = "current"
 
-    def sign_in(self, token, ends_in):
+    def sign_in(self, token, ends_in, **fields):
         ends_at = int((time.time() + ends_in) * 1000)
-        login = {"claudeAiOauth": {"accessToken": token, "expiresAt": ends_at}}
+        login = {"claudeAiOauth": {"accessToken": token, "expiresAt": ends_at} | fields}
         (self.folder / ".credentials.json").write_text(json.dumps(login))
 
     def install_program(self, script):
@@ -129,6 +129,27 @@ def test_reads_limits_and_credits_with_one_call_to_each_address(service):
     assert reading.failure is None
     assert datetime.now(UTC) >= reading.read_at
     assert service.calls == {"/usage": 1, "/profile": 1, BALANCE: 1}
+
+
+@pytest.mark.parametrize(
+    ("fields", "plan"),
+    [
+        ({"subscriptionType": "pro", "rateLimitTier": "default_claude_ai"}, "Pro"),
+        ({"subscriptionType": "max", "rateLimitTier": "default_claude_max_5x"}, "Max 5x"),
+        ({"subscriptionType": "max", "rateLimitTier": "default_claude_max_20x"}, "Max 20x"),
+        ({"subscriptionType": "max", "rateLimitTier": None}, "Max"),
+        ({"subscriptionType": "max"}, "Max"),
+        ({"subscriptionType": "new"}, None),
+        ({"subscriptionType": None}, None),
+        ({"subscriptionType": ["max"]}, None),
+        ({}, None),
+    ],
+)
+def test_the_plan_comes_from_the_login_file(service, fields, plan):
+    service.sign_in("current", 3600, **fields)
+    reading = claude.read()
+    assert reading.plan == plan
+    assert reading.failure is None
 
 
 def test_a_limit_that_claude_does_not_return_is_absent(service):

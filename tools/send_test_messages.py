@@ -9,14 +9,30 @@ HOUR = 60 * MINUTE
 DAY = 24 * HOUR
 
 
-def reading(five_hour, seven_day, minutes_ago=0, five_hour_reset=2 * HOUR + 31 * MINUTE):
+def history(percent, resets_at):
+    points = (int(time.time()) - resets_at) // (2 * HOUR) + 84
+    return {
+        "start": resets_at - 7 * DAY,
+        "step_minutes": 120,
+        "percents": [round(percent * point / points, 1) for point in range(points + 1)],
+    }
+
+
+def reading(plan, five_hour, seven_day, minutes_ago=0, five_hour_reset=2 * HOUR + 33 * MINUTE):
     now = int(time.time())
+    seven_day_reset = now + 3 * DAY + 19 * HOUR + 30 * MINUTE
     limits = [
         {"window_minutes": 300, "percent": five_hour, "resets_at": now + five_hour_reset},
-        {"window_minutes": 10080, "percent": seven_day, "resets_at": now + 6 * DAY + 19 * HOUR},
+        {
+            "window_minutes": 10080,
+            "percent": seven_day,
+            "resets_at": seven_day_reset,
+            "history": history(seven_day, seven_day_reset),
+        },
     ]
     return {
         "read_at": now - minutes_ago * MINUTE,
+        "plan": plan,
         "limits": [limit for limit in limits if limit["percent"] is not None],
     }
 
@@ -40,51 +56,54 @@ CODEX_CAP = {"spent": amount("8000", "credits"), "cap": amount("25000", "credits
 CASES = (
     (
         "Both providers work",
-        lambda: {"claude": reading(42, 31), "codex": reading(8, 63)},
+        lambda: {"claude": reading("Max 5x", 42, 31), "codex": reading("Plus", 8, 63)},
         (
-            "Claude: 5-hour 42% and 7-day 31%. Codex: 5-hour 8% and 7-day 63%.\n"
-            "The age of each provider counts up from 00:00.\n"
-            "The time left counts down from 2:31:00 for 5-hour and from 6d 19:00:00 for 7-day."
+            "Claude Max 5x: 5-hour 42% and 7-day 31%. Codex Plus: 5-hour 8% and 7-day 63%.\n"
+            "Below Resets in: 2h 30m for 5-hour and 3d 19h for 7-day.\n"
+            "At the bottom: Updated, with the time of now. No text changes every second.\n"
+            "Tap the widget. The app shows the same numbers and a graph for each provider."
         ),
     ),
     (
         "Codex has no 5-hour limit",
-        lambda: {"claude": reading(42, 31), "codex": reading(None, 63)},
+        lambda: {"claude": reading("Max 5x", 42, 31), "codex": reading("Plus", None, 63)},
         "Codex has only the 7-day bar. Claude still has two bars.",
     ),
     (
         "The Codex 5-hour limit is back",
-        lambda: {"claude": reading(42, 31), "codex": reading(9, 63)},
+        lambda: {"claude": reading("Max 5x", 42, 31), "codex": reading("Plus", 9, 63)},
         "Four bars again. Codex 5-hour shows 9%.",
     ),
     (
         "Claude is rate limited",
         lambda: {
-            "claude": reading(42, 31, minutes_ago=5) | failure("rate_limited", "Too many reads"),
-            "codex": reading(10, 64),
+            "claude": reading("Max 5x", 42, 31, minutes_ago=5)
+            | failure("rate_limited", "Too many reads"),
+            "codex": reading("Plus", 10, 64),
         },
         (
-            "Claude keeps 42% and 31%, with an age of about 05:00.\n"
-            "Below its name are the words Rate limited, and Next try in, counting down from 04:00.\n"
+            "Claude keeps 42% and 31%.\n"
+            "Below its name are the words Rate limited, and Next try with a time 4 minutes from now.\n"
             "Codex shows the new numbers 10% and 64%."
         ),
     ),
     (
         "The Codex read failed, and the message has no numbers for it",
         lambda: {
-            "claude": reading(43, 32),
+            "claude": reading("Max 5x", 43, 32),
             "codex": failure("login", "Codex refused the login"),
         },
         (
-            "Codex keeps 10% and 64%. Its age goes on, and below its name is Codex refused the login.\n"
+            "Codex keeps 10% and 64%. Below its name is Codex refused the login.\n"
             "Claude shows 43% and 32%, and Rate limited is gone."
         ),
     ),
     (
         "Credits pay for both providers",
         lambda: {
-            "claude": reading(100, 62) | {"credits": CLAUDE_BALANCE | {"total": amount("100.00")}},
-            "codex": reading(12, 100) | {"credits": CODEX_BALANCE},
+            "claude": reading("Max 5x", 100, 62)
+            | {"credits": CLAUDE_BALANCE | {"total": amount("100.00")}},
+            "codex": reading("Plus", 12, 100) | {"credits": CODEX_BALANCE},
         },
         (
             "All four bars, and a Credit line below the two bars of each provider.\n"
@@ -95,8 +114,8 @@ CASES = (
     (
         "Claude has no total, and Codex has a spending cap",
         lambda: {
-            "claude": reading(100, 62) | {"credits": CLAUDE_BALANCE},
-            "codex": reading(12, 100) | {"credits": CODEX_BALANCE | CODEX_CAP},
+            "claude": reading("Max 5x", 100, 62) | {"credits": CLAUDE_BALANCE},
+            "codex": reading("Plus", 12, 100) | {"credits": CODEX_BALANCE | CODEX_CAP},
         },
         (
             "Claude: $34.94 left, with no bar.\n"
@@ -106,10 +125,10 @@ CASES = (
     (
         "The Claude balance cannot be read, and both providers fail",
         lambda: {
-            "claude": reading(100, 62, minutes_ago=5)
+            "claude": reading("Max 5x", 100, 62, minutes_ago=5)
             | {"credits": {"spent": amount("65.06")}}
             | failure("rate_limited", "Too many reads"),
-            "codex": reading(12, 100, minutes_ago=5)
+            "codex": reading("Plus", 12, 100, minutes_ago=5)
             | {"credits": CODEX_BALANCE | CODEX_CAP}
             | failure("login", "Codex refused the login"),
         },
@@ -122,21 +141,21 @@ CASES = (
     (
         "Both providers are below 100% again",
         lambda: {
-            "claude": reading(42, 62) | {"credits": CLAUDE_BALANCE},
-            "codex": reading(12, 63) | {"credits": CODEX_BALANCE},
+            "claude": reading("Max 5x", 42, 62) | {"credits": CLAUDE_BALANCE},
+            "codex": reading("Plus", 12, 63) | {"credits": CODEX_BALANCE},
         },
         "Four bars and no Credit line.",
     ),
     (
         "Old readings, in airplane mode",
         lambda: {
-            "claude": reading(95, 33, minutes_ago=11, five_hour_reset=2 * MINUTE),
-            "codex": reading(11, 65, minutes_ago=11),
+            "claude": reading("Max 5x", 95, 33, minutes_ago=11, five_hour_reset=2 * MINUTE),
+            "codex": reading("Plus", 11, 65, minutes_ago=11),
         },
         (
-            "Claude 5-hour shows 95%, with less than 02:00 left. Now turn on airplane mode.\n"
-            "After about 1 minute, both ages start with the word Old and change colour.\n"
-            "After about 2 minutes, Claude 5-hour shows Reset passed. The other times go on.\n"
+            "Claude 5-hour shows 95% and <5m. Now turn on airplane mode.\n"
+            "After about 1 minute, both providers show Old, from the time of the reading.\n"
+            "After about 2 minutes, Claude 5-hour shows Reset passed.\n"
             "Then turn off airplane mode."
         ),
     ),

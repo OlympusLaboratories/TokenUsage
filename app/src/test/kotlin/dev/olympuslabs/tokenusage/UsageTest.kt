@@ -1,10 +1,13 @@
 package dev.olympuslabs.tokenusage
 
 import java.io.File
+import java.time.ZoneId
+import java.time.ZoneOffset
 import org.json.JSONException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -186,7 +189,7 @@ class UsageTest {
     @Test
     fun aClaudeBalanceWithATotalHasABar() {
         val credits = """{"spent": ${amount("65.06")}, "cap": ${amount("200.00")}, "left": ${amount("34.94")}, "total": ${amount("100.00")}}"""
-        assertEquals(CreditLine("65% ($34.94 left of $100.00)", 65), creditLine(withCredits("claude", credits)))
+        assertEquals(CreditLine("65% ($34.94 left of $100.00)", 65, "$34.94 left"), creditLine(withCredits("claude", credits)))
     }
 
     @Test
@@ -272,54 +275,119 @@ class UsageTest {
     }
 
     @Test
-    fun theAgeSplitsOffDays() {
-        assertEquals(Timer(0, NOW - 23 * HOUR), age(NOW - 23 * HOUR, NOW))
-        assertEquals(Timer(1, NOW - HOUR), age(NOW - 25 * HOUR, NOW))
-        assertEquals("%s", Timer(0, NOW).format)
-        assertEquals("1d %s", Timer(1, NOW).format)
+    fun theTimeLeftHasDaysAndHoursOrHoursAndMinutes() {
+        val shown = mapOf(
+            5 * DAY + 5 * HOUR + 59 * MINUTE to "5d 5h",
+            DAY to "1d 0h",
+            DAY - 1 to "23h 55m",
+            4 * HOUR + 39 * MINUTE to "4h 35m",
+            HOUR to "1h 0m",
+            HOUR - 1 to "55m",
+            5 * MINUTE to "5m",
+            5 * MINUTE - 1 to "<5m",
+            1L to "<5m",
+            0L to null,
+            -DAY to null,
+        )
+        for ((left, text) in shown) assertEquals(text, timeLeft(NOW + left, NOW))
     }
 
     @Test
-    fun aReadingFromTheFutureHasNoNegativeAge() {
-        assertEquals(Timer(0, NOW), age(NOW + HOUR, NOW))
-    }
-
-    @Test
-    fun theTimeLeftSplitsOffDays() {
-        assertEquals(Timer(6, NOW + 19 * HOUR), countdown(NOW + 6 * DAY + 19 * HOUR, NOW))
-        assertEquals(Timer(0, NOW + DAY), countdown(NOW + DAY, NOW))
-        assertEquals(Timer(0, NOW + 1), countdown(NOW + 1, NOW))
-    }
-
-    @Test
-    fun aPassedTimeHasNoTimeLeft() {
-        assertNull(countdown(NOW, NOW))
-        assertNull(countdown(NOW - DAY, NOW))
+    fun aClockTimeNamesTheDayOnlyWhenItIsNotToday() {
+        val auckland = ZoneId.of("Pacific/Auckland")
+        assertEquals("04:00", clockSeenAt(NOW, NOW, ZoneOffset.UTC, is24Hour = true))
+        assertEquals("4:00 AM", clockSeenAt(NOW, NOW, ZoneOffset.UTC, is24Hour = false))
+        assertEquals("Sat 11:59 PM", clockSeenAt(NOW, NOW - 4 * HOUR - MINUTE, ZoneOffset.UTC, is24Hour = false))
+        assertEquals("12:59 PM", clockSeenAt(NOW, NOW - 4 * HOUR - MINUTE, auckland, is24Hour = false))
     }
 
     @Test
     fun theNextChangeIsTheEarliestOne() {
         val failure = Failure("login", "No answer")
-        assertEquals(NOW + HOUR, nextChangeAt(listOf(usage(NOW + HOUR), usage(NOW + 2 * HOUR)), NOW))
-        assertEquals(NOW + 12 * MINUTE + 1, nextChangeAt(listOf(usage(NOW + HOUR, readAt = NOW)), NOW))
-        assertEquals(NOW + MINUTE, nextChangeAt(listOf(usage(NOW + HOUR, failure = failure, nextTryAt = NOW + MINUTE)), NOW))
-        assertEquals(NOW + HOUR, nextChangeAt(listOf(usage(NOW + 3 * DAY + HOUR)), NOW))
-        assertEquals(NOW + 23 * HOUR, nextChangeAt(listOf(usage(readAt = NOW - 2 * DAY - HOUR)), NOW))
+        fun next(vararg usages: Usage) = nextChangeAt(usages.toList(), NOW, ZoneOffset.UTC)
+        assertEquals(NOW + 2 * MINUTE + 1, next(usage(NOW + 3 * HOUR + 2 * MINUTE), usage(NOW + 4 * MINUTE)))
+        assertEquals(NOW + 4 * MINUTE, next(usage(NOW + 4 * MINUTE)))
+        assertEquals(NOW + 12 * MINUTE + 1, next(usage(NOW + 2 * DAY + 30 * MINUTE, readAt = NOW)))
+        assertEquals(NOW + MINUTE, next(usage(NOW + 4 * MINUTE, failure = failure, nextTryAt = NOW + MINUTE)))
+        assertEquals(NOW + 20 * HOUR, next(usage(readAt = NOW - HOUR)))
+        assertNull(next(usage(NOW - HOUR, nextTryAt = NOW + MINUTE)))
     }
 
     @Test
-    fun theNextTryOfAHealthyProviderChangesNothing() {
-        assertNull(nextChangeAt(listOf(usage(nextTryAt = NOW + MINUTE)), NOW))
+    fun everyTimeLeftChangesExactlyAtTheNextChange() {
+        for (left in listOf(3 * DAY + 90 * MINUTE, DAY + MINUTE, DAY, HOUR + 7 * MINUTE, 5 * MINUTE, 3 * MINUTE)) {
+            val until = NOW + left
+            val change = nextChangeAt(listOf(usage(until)), NOW, ZoneOffset.UTC)!!
+            assertEquals(timeLeft(until, NOW), timeLeft(until, change - 1))
+            assertNotEquals(timeLeft(until, NOW), timeLeft(until, change))
+        }
     }
 
     @Test
-    fun everyChangeIsVisibleWhenItsTimeComes() {
-        val old = nextChangeAt(listOf(usage(readAt = NOW)), NOW)!!
-        assertFalse(isOld(NOW, old - 1))
-        assertTrue(isOld(NOW, old))
-        val dayEnds = nextChangeAt(listOf(usage(NOW + DAY + HOUR)), NOW)!!
-        assertEquals(1L, countdown(NOW + DAY + HOUR, dayEnds - 1)?.days)
-        assertEquals(0L, countdown(NOW + DAY + HOUR, dayEnds)?.days)
+    fun theFullestLimitIsTheOneClosestTo100() {
+        assertEquals(10080, parse("""{"claude": ${reading(limit(300, 5.0), limit(10080, 7.0))}}""").getValue("claude").fullest?.windowMinutes)
+        assertEquals(300, parse("""{"claude": ${reading(limit(300, 7.0), limit(10080, 7.0))}}""").getValue("claude").fullest?.windowMinutes)
+        assertNull(parse("""{"claude": ${failed("login", NOW)}}""").getValue("claude").fullest)
+    }
+
+    private fun withPlanAndHistory(history: String) =
+        """{"codex": {"read_at": 1, "plan": "Plus", "limits": [{"window_minutes": 10080, "percent": 7.0, "history": $history}]}}"""
+
+    @Test
+    fun thePlanAndTheHistoryAreRead() {
+        val codex = parse(merge(null, withPlanAndHistory("""{"start": 60, "step_minutes": 120, "percents": [0, 1.5, null, 104]}"""))).getValue("codex")
+        assertEquals("Plus", codex.plan)
+        assertEquals(History(MINUTE, 2 * HOUR, listOf(0f, 1.5f, null, 100f)), codex.limits.single().history)
+        val without = parse("""{"codex": ${reading(limit(10080, 7.0))}}""").getValue("codex")
+        assertNull(without.plan)
+        assertNull(without.limits.single().history)
+    }
+
+    @Test
+    fun aSavedHistoryThatCannotBeReadLosesOnlyTheGraph() {
+        fun history(start: Long = 60, step: Long = 120, percents: String = "[1]") =
+            """{"start": $start, "step_minutes": $step, "percents": $percents}"""
+        val farthest = Long.MAX_VALUE / SECOND
+        val unreadable = listOf("1", """["much"]""", """["NaN"]""").map { history(percents = it) } +
+            listOf(-1, -farthest, farthest - 7 * DAY / SECOND, Long.MAX_VALUE).map { history(start = it) } +
+            listOf(-120, 0, 10081, Long.MAX_VALUE).map { history(step = it) }
+        for (history in unreadable) {
+            val message = withPlanAndHistory(history)
+            assertThrows(history, JSONException::class.java) { merge(null, message) }
+            assertEquals(history, listOf(Limit(10080, 7, null)), parse(message).getValue("codex").limits)
+        }
+    }
+
+    @Test
+    fun aHistoryOfAnotherLimitIsIgnored() {
+        for (window in listOf(300, 60)) {
+            val other = """{"window_minutes": $window, "percent": 5.0, "history": {"start": "soon"}}"""
+            val limits = parse(merge(null, """{"codex": ${reading(other, limit(10080, 7.0))}}""")).getValue("codex").limits
+            assertEquals(listOf(5, 7).takeLast(limits.size), limits.map { it.percent })
+            assertTrue(limits.all { it.history == null })
+        }
+    }
+
+    @Test
+    fun aGapInTheHistoryBreaksTheLine() {
+        val history = History(NOW, 42 * HOUR, listOf(null, 10f, 20f, null, null, 50f))
+        val lines = listOf(listOf(Point(0.25f, 0.1f), Point(0.5f, 0.2f)), listOf(Point(1.25f, 0.5f)))
+        assertEquals(lines, lines(history, WEEK_MINUTES))
+        assertEquals(emptyList<List<Point>>(), lines(history.copy(percents = listOf(null)), WEEK_MINUTES))
+    }
+
+    @Test
+    fun evenUseRisesFrom0To100OverTheWindow() {
+        assertEquals(listOf(0, 0, 50, 100, 100), listOf(-DAY, 0L, 84 * HOUR, 7 * DAY, 8 * DAY).map { evenPercent(NOW, WEEK_MINUTES, NOW + it) })
+    }
+
+    @Test
+    fun theDaysOfTheGraphFollowTheTimeZone() {
+        val days = days(NOW, WEEK_MINUTES, ZoneOffset.UTC)
+        assertEquals(listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), days.map { it.name })
+        assertEquals(20f / 168, days[1].midnight, 0.0001f)
+        assertEquals(8f / 168, days[0].noon, 0.0001f)
+        assertEquals("Sat", days(NOW, WEEK_MINUTES, ZoneId.of("America/New_York")).first().name)
     }
 
     @Test

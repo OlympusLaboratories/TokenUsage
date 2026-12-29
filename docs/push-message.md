@@ -29,7 +29,7 @@ Use the [HTTP v1 API](https://firebase.google.com/docs/reference/fcm/rest/v1/pro
 - **Never add `notification`.** With it, Android shows the message itself while the app is closed, and the widget gets nothing.
 - **`usage`** has normal priority and the collapse key `usage`, so a new reading replaces an undelivered one.
 - **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message. Set its `ttl` to the time until `resets_at`, such as `"7200s"`, so a phone that was off until after the reset does not show it. Without `resets_at`, set it to the length of the window, `window_minutes`, in seconds.
-- **The limit is 4,096 bytes** for all of `data`. A healthy message with a full 7-day graph is about 2,600 bytes, and one with every field is about 3,000.
+- **The limit is 4,096 bytes** for all of `data`. A healthy message of the backend with a full 7-day graph is about 1,600 bytes. The largest one, with credits and failures, is about 2,400.
 
 ## Rules for every value
 
@@ -66,6 +66,7 @@ Some examples below show one provider, to keep them short.
 | Field | Meaning |
 |---|---|
 | `read_at` | The time of the last **successful** reading. The app calculates the age from it. |
+| `plan` | Optional. The name of the plan at that reading, such as `Max 5x` or `Plus`. The app shows it after the name of the provider. |
 | `limits` | The limits of that reading. Required with `read_at`. |
 | `credits` | The [credits](#credits) of that reading. Left out when credits are not in use. |
 | `failure` | Why the newest check failed. Left out when it succeeded. |
@@ -79,7 +80,7 @@ Some examples below show one provider, to keep them short.
 | `percent` | The percent used |
 | `resets_at` | The reset time. Left out when the provider gives none. Then the bar shows no time. |
 | `pace` | Optional. See [pace](#pace). |
-| `history` | Optional. See [history](#history). |
+| `history` | Optional. See [history](#history). The app shows it only for the 7-day limit. |
 
 Leave out a limit that the provider did not return. The app then shows no bar for it.
 
@@ -100,7 +101,7 @@ Send the numbers of the last successful reading again, with their old `read_at`,
 }
 ```
 
-When the backend has no earlier numbers, leave out `read_at`, `limits` and `credits`. The app then keeps the numbers that it has:
+When the backend has no earlier numbers, leave out `read_at`, `plan`, `limits` and `credits`. The app then keeps the numbers that it has:
 
 ```json
 {
@@ -160,7 +161,7 @@ Send the credits whenever they are in use, also below 100%. The app shows a cred
 | `codex` | `left` above 0 | `1,250 credits left` |
 | `codex` | `left` above 0, `spent`, and `cap` above 0 | `1,250 credits left`, with a bar of `spent` as a part of `cap` |
 
-With any other fields, there is no credit line.
+With any other fields, there is no credit line. When the widget shows Claude beside Codex, the first line is only `$34.94 left`, and no credit line has a bar.
 
 ### Pace
 
@@ -201,7 +202,9 @@ Leave out `recent` and `average` for a window that is not in use.
 
 ### History
 
-The points of the graph for the 7-day limit. The first point is at `start`, and each next one is `step_minutes` later. `percents` has one number for each point, or `null` when there is no reading for it. Send the whole window every time, because a phone that was off gets only the newest message.
+The points of the graph for the 7-day limit. The first point is at `start`, and each next one is `step_minutes` later. `percents` has one number for each point, or `null` when there is no reading for it. The list ends at the newest reading. The backend sends the highest percent that it read near each point. Send all the points of the window every time, because a phone that was off gets only the newest message.
+
+`start` must be a time from 1970 to 9999, and `step_minutes` a number from 1 to 10080. The app cannot read a message with any other value.
 
 ## `alert`
 

@@ -41,3 +41,4 @@ class Reading:
     limits: tuple[Limit, ...] = ()
     credits: Credits | None = None
     failure: Failure | None = None
+    plan: str | None = None

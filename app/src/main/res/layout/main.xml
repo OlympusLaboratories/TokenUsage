@@ -1,27 +1,108 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true"
-    android:gravity="center"
-    android:orientation="vertical">
+    android:fitsSystemWindows="true">
 
-    <TextView
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:id="@+id/page"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="@string/push_id"
-        android:textAppearance="?android:attr/textAppearanceLarge" />
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="20dp">
 
-    <TextView
-        android:id="@+id/push_id"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:padding="16dp" />
+        <TextView
+            style="@style/Heading"
+            android:text="@string/app_name"
+            android:textSize="26sp" />
 
-    <Button
-        android:id="@+id/copy_push_id"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/push_id_copy" />
-</LinearLayout>
+        <TextView
+            android:id="@+id/updated"
+            style="@style/Note" />
+
+        <LinearLayout
+            android:id="@+id/update"
+            style="@style/Card"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/update_text"
+                style="@style/Label"
+                android:layout_width="0dp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="1" />
+
+            <Button
+                android:id="@+id/download"
+                style="@style/Action"
+                android:text="@string/download" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cards"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <TextView
+            style="@style/Heading"
+            android:layout_marginTop="32dp"
+            android:text="@string/settings" />
+
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/Label"
+                android:text="@string/theme" />
+
+            <TextView
+                style="@style/Note"
+                android:text="@string/theme_note" />
+
+            <RadioGroup
+                android:id="@+id/theme"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/theme_device"
+                    style="@style/Choice"
+                    android:text="@string/theme_device" />
+
+                <RadioButton
+                    android:id="@+id/theme_light"
+                    style="@style/Choice"
+                    android:layout_marginHorizontal="8dp"
+                    android:text="@string/theme_light" />
+
+                <RadioButton
+                    android:id="@+id/theme_dark"
+                    style="@style/Choice"
+                    android:text="@string/theme_dark" />
+            </RadioGroup>
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/Label"
+                android:text="@string/push_id" />
+
+            <TextView
+                android:id="@+id/push_id"
+                style="@style/Note" />
+
+            <Button
+                android:id="@+id/copy_push_id"
+                style="@style/Action"
+                android:layout_marginTop="12dp"
+                android:text="@string/push_id_copy" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
