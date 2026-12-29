@@ -395,6 +395,13 @@ class UsageTest {
     }
 
     @Test
+    fun theGraphIsDrawnAgainWhenAStoredFiveHourWindowEnds() {
+        val windows = listOf(-9 * HOUR, -4 * HOUR).map { History(NOW + it, HOUR, listOf(5f)) }
+        val week = Limit(10080, 7, null, History(NOW - 4 * DAY, 2 * HOUR, emptyList(), windows))
+        assertEquals(NOW + HOUR, nextChangeAt(listOf(Usage(null, listOf(week), null, null)), NOW, ZoneOffset.UTC))
+    }
+
+    @Test
     fun aGapInAFiveHourWindowBreaksItsLine() {
         assertEquals(listOf(listOf(0 to 0, 1 to 10), listOf(3 to 30)), fiveHourLines(0, 10f, null, 30f))
         assertEquals(listOf(listOf(5 to 97, 5 to 0)), fiveHourLines(0, null, null, null, null, 97f))

@@ -371,6 +371,8 @@ def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"five_hour": [START]}}),
         json.dumps({"claude": CHECKS | {"five_hour": [[START, None]]}, "codex": CHECKS}),
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"five_hour": [[START, ["1"]]]}}),
+        json.dumps({"claude": CHECKS | {"five_hour": [[START + 0.5, [42]]]}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"five_hour": [[START, [42.0]]]}}),
     ],
 )
 def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):

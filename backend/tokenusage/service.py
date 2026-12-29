@@ -50,11 +50,13 @@ def stored(checks):
             "five_hour": list() as windows,
         } as known:
             numbers = list(alerted.values())
-            numbers += [number for start, percents in windows for number in (start, *percents)]
+            whole_numbers = [each for start, percents in windows for each in (start, *percents)]
             if history:
                 numbers += [history.get("next_start", 0)]
                 numbers += [percent for percent in history["percents"] if percent is not None]
-            if all(isinstance(number, int | float) for number in numbers):
+            if all(isinstance(number, int | float) for number in numbers) and all(
+                isinstance(number, int) for number in whole_numbers
+            ):
                 return known
     raise ValueError
 
