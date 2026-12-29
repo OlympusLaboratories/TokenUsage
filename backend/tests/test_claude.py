@@ -1,6 +1,8 @@
 import json
+import signal
 import time
 from collections import Counter
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -63,6 +65,7 @@ class Claude:
         self.folder = folder
         self.answers = {"/usage": (200, USAGE), "/profile": (200, PROFILE), BALANCE: (200, PREPAID)}
         self.headers = {}
+        self.slow_answer = None
         self.calls = Counter()
         self.token = "current"
 
@@ -84,6 +87,8 @@ def service(tmp_path, monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             service.calls[self.path] += 1
+            if service.slow_answer:
+                return self.send_slowly(service.slow_answer)
             status, body = service.answers[self.path]
             if self.headers["Authorization"] != f"Bearer {service.token}":
                 status = 401
@@ -92,6 +97,13 @@ def service(tmp_path, monkeypatch):
                 self.send_header(*header)
             self.end_headers()
             self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+        def send_slowly(self, start):
+            self.wfile.write(start)
+            with suppress(OSError):
+                for _ in range(30):
+                    self.wfile.write(b"x")
+                    time.sleep(0.1)
 
         def log_message(self, *_):
             pass
@@ -262,6 +274,20 @@ def test_an_unusual_retry_after_date_is_safe(service, date, seconds):
 def test_no_answer_is_a_failure(service, monkeypatch):
     monkeypatch.setattr(claude, "API", "http://127.0.0.1:1")
     assert claude.read().failure == Failure("unavailable", "Claude did not answer")
+
+
+@pytest.mark.parametrize("start", [b"HTTP/1.0 200 OK\r\nX: ", b"HTTP/1.0 200 OK\r\n\r\n"])
+def test_a_slow_answer_is_stopped_at_the_limit(service, monkeypatch, start):
+    service.slow_answer = start
+    monkeypatch.setattr(claude, "ANSWER_SECONDS", 1)
+    started = time.monotonic()
+    assert claude.read().failure == Failure("unavailable", "Claude did not answer")
+    assert time.monotonic() - started < 2
+
+
+def test_the_time_limit_ends_with_the_answer(service):
+    assert claude.read().failure is None
+    assert signal.alarm(0) == 0
 
 
 def test_a_redirect_is_a_failure_and_is_not_followed(service):

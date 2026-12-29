@@ -274,7 +274,7 @@ docker exec tokenusage-logins python -m tokenusage.codex
 ```
 
 A Codex read takes about 5 seconds, because Codex needs that long to stop. If Codex hangs, the read can
-take 2 minutes.
+take 2 minutes. If Claude hangs, the read can take 3 minutes.
 
 ## What a reading contains
 
