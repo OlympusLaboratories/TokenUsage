@@ -16,7 +16,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
-from tokenusage import faults, push, service, telegram
+from tokenusage import claude, faults, push, service, telegram
 from tokenusage.reading import Amount, Credits, Failure, Limit, Reading
 
 LIMITED = Failure("rate_limited", "Claude limits how often usage can be read")
@@ -261,6 +261,15 @@ def test_a_longer_retry_after_wins(backend, retry_after, minutes):
     first, second, *_ = backend.requests["claude"]
     assert 0 <= second - first - minutes * 60 < 100
     assert second - first >= retry_after
+
+
+@pytest.mark.parametrize("retry_after", ["86400", "999999999"])
+def test_the_stored_next_try_is_a_day_away_at_most(backend, retry_after):
+    seconds = claude.retry_after_seconds(retry_after)
+    backend.results["claude"] = [Failure("rate_limited", LIMITED.reason, seconds)]
+    backend.run(1)
+    checks = json.loads((backend.folder / "checks.json").read_text())["claude"]
+    assert checks["usage"]["next_try_at"] - checks["requested_at"] <= DAY
 
 
 def test_a_login_failure_waits_5_minutes_and_keeps_the_count(backend):
