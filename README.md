@@ -145,7 +145,7 @@ Only an admin of the repository can push a version tag. The release signs all th
 2. Tag the newest commit that you read. Replace `COMMIT` with the long ID from its line, and `v1.2.0` with the new version. Do not use `origin/main` here, because it can move to a commit that you did not read.
 
    ```sh
-   git tag v1.2.0 COMMIT
+   git tag -m v1.2.0 v1.2.0 COMMIT
    git push origin v1.2.0
    ```
 
