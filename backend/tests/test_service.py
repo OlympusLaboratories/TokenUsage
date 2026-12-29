@@ -2,6 +2,7 @@ import json
 import logging
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import pairwise
@@ -35,6 +36,22 @@ sys.settrace(send)
 runpy.run_module("tokenusage.service", run_name="__main__")
 sys.settrace(None)
 """
+SLOW_READ = """
+import sys
+from datetime import UTC, datetime
+
+from tokenusage import service
+from tokenusage.reading import Failure, Reading
+
+def read():
+    print("reading", flush=True)
+    sys.stdin.read()
+    failure = Failure("rate_limited", "Claude limits how often usage can be read", 3600)
+    return Reading("claude", datetime.now(UTC), failure=failure)
+
+service.READERS["claude"] = read
+service.run(service.StopSignal())
+"""
 
 
 class Killed(BaseException):
@@ -57,11 +74,13 @@ class Backend:
         self.stopped = False
         self.on_message = lambda: None
         self.on_telegram = lambda: None
+        self.on_wait = lambda: None
 
     def time(self):
         return self.now
 
     def wait(self, seconds):
+        self.on_wait()
         self.now += seconds
         self.rounds -= 1
         return self.rounds < 0
@@ -288,6 +307,28 @@ def test_a_stop_signal_at_any_moment_stops_the_service(backend):
     (backend.folder / "checks.json").write_text("")
     folder = Path(service.__file__).parents[1]
     subprocess.run([sys.executable, "-c", SIGNAL_AT_EVERY_LINE], cwd=folder, check=True, timeout=30)
+
+
+def test_a_new_process_keeps_the_backoff_that_the_old_one_saves_last(backend):
+    folder = Path(service.__file__).parents[1]
+    command = [sys.executable, "-c", SLOW_READ]
+    pipe = subprocess.PIPE
+    with subprocess.Popen(command, cwd=folder, stdin=pipe, stdout=pipe) as old:
+
+        def finish_the_read():
+            old.stdin.close()
+            assert old.wait(30) == 0
+
+        assert old.stdout.readline() == b"reading\n"
+        old.terminate()
+        backend.now = time.time()
+        backend.run(0)
+        assert old.poll() is None
+        backend.on_wait = finish_the_read
+        backend.run(5)
+    assert not backend.requests["claude"]
+    assert len(backend.requests["codex"]) == 4
+    assert usages(backend)[-1]["claude"]["failure"]["kind"] == "rate_limited"
 
 
 def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
