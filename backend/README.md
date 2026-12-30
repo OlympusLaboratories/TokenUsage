@@ -541,8 +541,19 @@ read a 5-hour limit with a reset time for Claude (Max 5x), and still none for Co
 [Claude](https://support.claude.com/en/articles/11647753-understanding-usage-and-length-limits) and
 [Codex](https://learn.chatgpt.com/docs/pricing) both say that some plans have no 5-hour limit.
 
+**A rejected push ID.** On 30 December 2026 (UTC), Google answered HTTP 404 with `UNREGISTERED` to a made-up
+push ID of 22 characters, and also to its first 10 characters. Then the fault code of the service ran in the
+pod, beside the service and with its own `faults.json`, on another made-up ID of 22 characters. It sent one
+Telegram message, and in the next round it sent nothing to that ID. Then Google accepted the real push ID,
+and Telegram accepted the message that it works again.
+
 **Not tested:**
 
 - A Codex renewal at a real expiry.
 - A new sign-in after the Claude login ends.
 - The image on a Raspberry Pi.
+- A change of the stored push ID while the service runs.
+- A push ID that ended because the app was removed.
+- A sending key from another Firebase project. If Google answers `UNREGISTERED` to it, the service keeps
+  blocking a valid push ID, even after you store the right key. To end the block, delete `faults.json` and
+  restart the service at once.
