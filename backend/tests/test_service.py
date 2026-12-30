@@ -555,11 +555,12 @@ def test_the_5_hour_windows_are_sent_only_while_the_newest_reading_has_that_limi
     weekly = at(50.0, 10080, 6 * DAY)
     backend.results["claude"] = [at(80.0, 300, 600) + weekly, weekly, LIMITED]
     backend.run(3)
-    backend.results["claude"] = [at(6.0, 300, 600 + 5 * 3600) + weekly]
-    backend.run(1)
+    idle = (Limit(300, 0.0, None), *weekly)
+    backend.results["claude"] = [idle, at(6.0, 300, 600 + 5 * 3600) + weekly]
+    backend.run(2)
     old = [DAY // 60 - 290, 0, 0, 0, 0, 80]
     sent = [week(usage["claude"])["history"].get("five_hour") for usage in usages(backend)]
-    assert sent == [[old], None, None, [old, [DAY // 60 + 10, 6]]]
+    assert sent == [[old], None, None, [old], [old, [DAY // 60 + 10, 6]]]
 
 
 def test_the_history_grows_through_failures_and_restarts(backend):
