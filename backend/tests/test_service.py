@@ -728,6 +728,31 @@ def test_a_sign_in_that_is_down_is_not_a_rejected_key(backend):
     assert not backend.messages
 
 
+@pytest.mark.parametrize(
+    ("status", "answer"),
+    [
+        (200, b"<html>portal</html>"),
+        (200, b"<html>\xe9</html>"),
+        (200, []),
+        (200, 5),
+        (200, "text"),
+        (200, None),
+        (200, {"access_token": "access", "expires_in": []}),
+        (200, {"access_token": "access", "expires_in": 10**12}),
+        (400, []),
+    ],
+)
+def test_an_unreadable_sign_in_answer_stops_nothing_and_is_no_fault(
+    backend, caplog, status, answer
+):
+    backend.sign_in = status, answer
+    backend.run(2)
+    reason = "RefreshError: Google sent a sign-in answer that cannot be read"
+    assert caplog.messages == [f"Message not sent: {reason}"] * 2
+    assert backend.gaps("claude") == [5]
+    assert not backend.telegrams
+
+
 def test_a_report_is_tried_again_until_telegram_accepts_it(backend, caplog):
     caplog.set_level(logging.INFO)
     backend.telegram_status = 429
