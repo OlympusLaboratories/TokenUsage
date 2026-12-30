@@ -5,6 +5,7 @@ import signal
 import time
 from datetime import UTC, datetime
 from fcntl import LOCK_EX, LOCK_NB, flock
+from functools import partial
 from math import ceil
 from pathlib import Path
 from select import select
@@ -13,7 +14,7 @@ from google.auth.exceptions import GoogleAuthError
 
 from tokenusage import alert, claude, codex
 from tokenusage.faults import Faults
-from tokenusage.history import add, add_five_hour, add_readings, is_window_of, with_history
+from tokenusage.history import add, add_five_hour, add_readings, readings_of, with_history
 from tokenusage.message import entry
 from tokenusage.pace import with_paces
 from tokenusage.reading import Failure, Reading
@@ -159,8 +160,7 @@ def answer_for(checks):
     limits = []
     for limit in usage["limits"]:
         window = checks["windows"].get(str(limit["window_minutes"]))
-        readings = window["readings"] if is_window_of(limit, window) else []
-        limits.append(limit | {"readings": readings})
+        limits.append(limit | {"readings": readings_of(limit, window)})
     return usage | {"age_seconds": int(time.time()) - usage["read_at"], "limits": limits}
 
 
@@ -227,18 +227,17 @@ def take(lock):
     return True
 
 
-def run(stopping):
+def run(stopping, on_lock=lambda: None):
     with Path(os.environ["STATE_DIR"], "lock").open("w") as lock:
         if not take(lock):
             log.info("Waiting until the other copy of the service stops")
         while not take(lock):
             if stopping.wait(LOCK_CHECK_SECONDS):
                 return
+        on_lock()
         check_in_rounds(stopping)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    stopping = StopSignal()
-    serve(int(os.environ["PORT"]), answer)
-    run(stopping)
+    run(StopSignal(), partial(serve, int(os.environ["PORT"]), answer))

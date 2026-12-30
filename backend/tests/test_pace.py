@@ -72,9 +72,9 @@ def test_an_unused_window_has_only_the_even_pace():
     assert pace(week(0.0), unused, NOW) == {"even": {"percent_per_day": 20.0}}
 
 
-@pytest.mark.parametrize("percent", [100.0, 104.2])
-def test_a_full_limit_has_run_out_and_has_nothing_left(percent):
-    fields = pace(week(percent), window((START + DAY, 90.0), (NOW, percent)), NOW)
+@pytest.mark.parametrize(("before", "percent"), [(90.0, 100.0), (90.0, 104.2), (100.0, 100.0)])
+def test_a_full_limit_has_run_out_and_has_nothing_left(before, percent):
+    fields = pace(week(percent), window((START + DAY, before), (NOW, percent)), NOW)
     assert fields["recent"]["runs_out_at"] == fields["average"]["runs_out_at"] == NOW
     assert fields["even"] == {"percent_per_day": 0.0}
 

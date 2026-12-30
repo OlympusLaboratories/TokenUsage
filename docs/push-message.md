@@ -201,7 +201,7 @@ The pace of one limit, in percent per day:
 | `percent_per_day` | The pace |
 | `covers_minutes` | The time that `recent` covers. It is shorter than a seventh of the window when there are not enough readings. |
 | `percent_at_reset` | The percent at the reset if this pace continues. It can be more than 100. |
-| `runs_out_at` | When the limit reaches 100% at this pace. Left out when that is after the reset. |
+| `runs_out_at` | When the limit reaches 100% at this pace, or the time of the reading when it is already there. Left out when that is after the reset. |
 
 `even` is required. Leave out `recent` and `average` for a window that is not in use, and `recent` while the window has only one reading.
 
@@ -210,7 +210,7 @@ The backend calculates the pace at the time of the reading, so a failed check do
 Leave out the whole `pace` in these cases:
 
 - The limit has no `resets_at`, or that time has passed.
-- The start of the window moved by more than 2 hours, and no second reading has confirmed the new reset time.
+- The start of the window moved by more than 10 minutes, and no second reading has confirmed the new reset time. A limit at 0% still has `even`.
 - The message is [too large](#send-a-message).
 
 The app uses only the `pace` of the 7-day limit. Below the graph it shows `percent_per_day` of `recent` and `even`. When `recent` covers a full 24 hours, the graph also has a dotted line from the newest point to `percent_at_reset`. After `resets_at`, the app shows none of these. It cannot read a message where one of these numbers is missing from `recent` or `even`, or where `covers_minutes` is not from 0 to 10080.

@@ -296,6 +296,11 @@ def test_the_readings_start_again_only_at_a_confirmed_reset():
     }
 
 
+def test_a_clock_that_went_back_removes_the_readings_that_are_not_earlier():
+    windows = readings_after(*every_5_minutes(10.0, 20.0, 30.0), usage(START + 5 * MINUTE, 25.0))
+    assert windows["10080"]["readings"] == [[START, 10.0], [START + 5 * MINUTE, 25.0]]
+
+
 def test_readings_without_a_reset_time_are_not_kept():
     before = readings_after(usage(START, 7.0))
     timeless = {"read_at": START, "limits": [{"window_minutes": 10080, "percent": 9.0}]}

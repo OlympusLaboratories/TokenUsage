@@ -457,11 +457,17 @@ class UsageTest {
     }
 
     @Test
-    fun thereIsNoForecastWithoutAFullDayOrAPointBeforeTheReset() {
+    fun theForecastStaysInTheLastHoursBeforeTheReset() {
+        val limit = paced().copy(history = History(NOW, 42 * HOUR, listOf(0f, 1f, 2f, 3f, 4f)))
+        assertEquals(listOf(Point(1 - 1 / 168f, 0.04f), Point(1f, 0.8f)), forecast(limit, NOW + 7 * DAY - HOUR))
+        assertEquals(Point(1f, 0.8f), forecast(limit, NOW + 7 * DAY - 1).last())
+    }
+
+    @Test
+    fun thereIsNoForecastWithoutAFullDayOrAPoint() {
         val none = listOf(
             paced(covers = DAY - MINUTE),
             paced(percents = listOf(null)),
-            paced(percents = listOf(0f, 1f, 2f, 3f, 4f)).let { it.copy(history = it.history?.copy(step = 42 * HOUR)) },
             paced().copy(history = null),
             paced().copy(pace = null),
             paced().copy(pace = Pace(14)),

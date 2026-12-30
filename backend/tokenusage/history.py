@@ -38,6 +38,12 @@ def is_window_of(limit, stored):
     return abs(start_of(limit) - stored["start"]) <= STEP_MINUTES * 60
 
 
+def readings_of(limit, window):
+    if not is_window_of(limit, window) or "next_start" in window:
+        return []
+    return window["readings"]
+
+
 def add(history, usage):
     limit = week(usage)
     if not limit:
@@ -58,7 +64,8 @@ def add_reading(window, limit, read_at):
     window = window_at(start_of(limit), window)
     if "next_start" in window:
         return window
-    readings, percent = window.get("readings", []), limit["percent"]
+    readings = [each for each in window.get("readings", []) if each[0] < read_at]
+    percent = limit["percent"]
     if len(readings) > 1:
         (_, before), (_, last) = readings[-2:]
         if last < before and percent < before:

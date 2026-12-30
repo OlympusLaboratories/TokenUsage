@@ -1,6 +1,6 @@
 from itertools import pairwise
 
-from tokenusage.history import is_window_of, start_of
+from tokenusage.history import readings_of, start_of
 
 DAY = 24 * 60 * 60
 RECENT_PART = 7
@@ -21,14 +21,18 @@ def pace_fields(rise, seconds, reading, resets_at):
         "percent_per_day": round(per_second * DAY, 1),
         "percent_at_reset": round(percent + per_second * (resets_at - read_at), 1),
     }
-    runs_out_at = read_at + max(100 - percent, 0) / per_second if per_second else resets_at
+    runs_out_at = resets_at
+    if percent >= 100:
+        runs_out_at = read_at
+    elif per_second > 0:
+        runs_out_at = read_at + (100 - percent) / per_second
     return fields | ({"runs_out_at": round(runs_out_at)} if runs_out_at < resets_at else {})
 
 
 def pace(limit, window, now):
-    if not is_window_of(limit, window):
+    readings = readings_of(limit, window)
+    if not readings:
         return None
-    readings = window["readings"]
     if len(readings) > 1 and readings[-1][1] < readings[-2][1]:
         readings = readings[:-1]
     read_at, percent = readings[-1]
@@ -53,6 +57,9 @@ def with_paces(usage, windows, window_lengths, now):
     limits = []
     for limit in usage["limits"]:
         name = str(limit["window_minutes"])
-        fields = pace(limit, windows.get(name), now) if name in window_lengths else None
+        window = windows.get(name)
+        if limit["percent"] == 0 and "resets_at" in limit and not readings_of(limit, window):
+            window = {"start": start_of(limit), "readings": [[usage["read_at"], 0]]}
+        fields = pace(limit, window, now) if name in window_lengths else None
         limits.append(limit | {"pace": fields} if fields else limit)
     return usage | {"limits": limits}

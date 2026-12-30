@@ -117,7 +117,8 @@ restart. It does not start when a variable is missing.
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
 - **While an old copy finishes a read**, for example after a pod delete, the new copy waits until the old one
-  stops. Then it loads the state. The log shows `Waiting until the other copy of the service stops`.
+  stops. Then it loads the state and starts to [answer requests](#ask-for-the-facts). The log shows
+  `Waiting until the other copy of the service stops`.
 
 `checks.json` in `STATE_DIR` holds the time of the last request, the number of failures, the last numbers,
 the last alert of each limit, the [history](#the-history-of-the-7-day-limit), the
@@ -153,7 +154,9 @@ that history, the message has no 5-hour windows.
 ### The readings and the pace
 
 For each limit, the service keeps the readings of the current window, and calculates the
-[pace](../docs/push-message.md#pace) from them. Every message has the pace, unless it would be too large.
+[pace](../docs/push-message.md#pace) from them. Every message has the pace, except in the cases listed there.
+A limit at 0% keeps its pace while a new reset time is not confirmed, because that pace needs no earlier
+readings.
 
 - **A reading between two equal ones is not kept**, because it adds nothing. So a week has about 200 readings
   or fewer when the percents are whole numbers.
@@ -161,6 +164,7 @@ For each limit, the service keeps the readings of the current window, and calcul
   before, the service forgets the fall. If not, it forgets the readings before the fall.
 - **A new window starts with no readings**, after a second reading with the new reset time, as for the
   history.
+- **When the clock goes back**, a new reading removes the readings that are not earlier.
 - **The recent pace covers the last seventh of the window**, 24 hours or about 43 minutes. The percent at the
   start of that time is on a straight line between the two readings around it. The pace covers less time when
   the window or its readings are shorter, for example on the first day after an update from a version without

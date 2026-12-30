@@ -668,33 +668,81 @@ def test_the_answer_has_no_pace_after_the_reset(backend, ask):
     assert "pace" not in week(ask()["claude"])
 
 
+def test_a_new_reset_time_has_no_readings_and_no_pace_until_it_is_confirmed(backend, ask):
+    moved = at(21.0, 10080, 6 * DAY + 3600)
+    backend.results["claude"] = [at(20.0, 10080, 6 * DAY), moved, moved]
+    backend.run(2)
+    pending, sent = week(ask()["claude"]), week(usages(backend)[-1]["claude"])
+    assert "history" in pending
+    assert (pending["readings"], "pace" in pending, "pace" in sent) == ([], False, False)
+    backend.run(1)
+    confirmed = week(ask()["claude"])
+    assert confirmed["readings"] == [[backend.requests["claude"][-1], 21.0]]
+    assert confirmed["pace"].keys() == {"average", "even"}
+
+
+def test_an_unused_window_that_moves_with_the_clock_never_loses_its_even_pace(backend, ask):
+    even = {"even": {"percent_per_day": 14.3}}
+    unused = [at(0.0, 10080, 7 * DAY + number * 306) for number in range(6)]
+    backend.results["claude"] = [*unused, LIMITED]
+    backend.run(6)
+    assert [week(usage["claude"])["pace"] for usage in usages(backend)] == [even] * 6
+    assert week(ask()["claude"])["readings"] == []
+    backend.run(1)
+    backend.now += 3 * DAY
+    assert week(ask()["claude"])["pace"] == even
+
+
 def test_the_answer_before_the_first_reading_is_empty(ask):
     assert ask() == {"claude": {}, "codex": {}}
 
 
-def test_the_program_answers_and_stops_while_a_connection_is_open(backend, monkeypatch):
+@pytest.fixture
+def port(backend, monkeypatch):
     (backend.folder / "checks.json").write_text("")
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
     monkeypatch.setenv("PORT", str(port))
+    return port
 
-    def answer():
-        for _ in range(100):
-            try:
-                with urlopen(f"http://127.0.0.1:{port}/usage", timeout=10) as answer:
-                    return json.load(answer)
-            except URLError:
-                time.sleep(0.1)
 
+def start_program(**options):
     folder = Path(service.__file__).parents[1]
-    with subprocess.Popen([sys.executable, "-m", "tokenusage.service"], cwd=folder) as program:
+    return subprocess.Popen([sys.executable, "-m", "tokenusage.service"], cwd=folder, **options)
+
+
+def answer_of_program(port):
+    for _ in range(100):
         try:
-            assert answer() == {"claude": {}, "codex": {}}
+            with urlopen(f"http://127.0.0.1:{port}/usage", timeout=10) as answer:
+                return json.load(answer)
+        except URLError:
+            time.sleep(0.1)
+
+
+def test_the_program_answers_and_stops_while_a_connection_is_open(port):
+    with start_program() as program:
+        try:
+            assert answer_of_program(port) == {"claude": {}, "codex": {}}
             with socket.create_connection(("127.0.0.1", port)):
                 program.terminate()
                 assert program.wait(10) == 0
         finally:
             program.kill()
+
+
+def test_the_program_answers_only_after_the_other_copy_stops(backend, port):
+    with (backend.folder / "lock").open("w") as other_copy:
+        assert service.take(other_copy)
+        with start_program(stderr=subprocess.PIPE) as program:
+            try:
+                assert b"Waiting until the other copy" in program.stderr.readline()
+                with pytest.raises(ConnectionRefusedError):
+                    socket.create_connection(("127.0.0.1", port))
+                other_copy.close()
+                assert answer_of_program(port) == {"claude": {}, "codex": {}}
+            finally:
+                program.kill()
 
 
 def test_a_slow_send_shortens_the_next_alert_and_drops_an_ended_one(backend):

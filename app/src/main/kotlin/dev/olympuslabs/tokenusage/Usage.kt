@@ -251,9 +251,11 @@ fun coversAll(recent: RecentPace, windowMinutes: Int) = recent.covers * RECENT_P
 
 fun forecast(limit: Limit, now: Long): List<Point> {
     val recent = paceAt(now, limit)?.recent?.takeIf { coversAll(it, limit.windowMinutes) }
-    val newest = limit.history?.let { lines(it, limit.windowMinutes) }?.lastOrNull()?.last()?.takeIf { it.x < 1 }
-    if (recent == null || newest == null) return emptyList()
-    return listOf(newest, Point(1f, recent.percentAtReset / 100f))
+    val newest = limit.history?.let { lines(it, limit.windowMinutes) }?.lastOrNull()?.last()
+    if (recent == null || newest == null || limit.resetsAt == null) return emptyList()
+    val nowX = 1 - (limit.resetsAt - now).toFloat() / (limit.windowMinutes * MINUTE)
+    val from = if (newest.x < 1) newest else newest.copy(x = nowX)
+    return listOf(from, Point(1f, recent.percentAtReset / 100f))
 }
 
 private fun endOf(fiveHour: History) = fiveHour.start + FIVE_HOURS * HOUR
