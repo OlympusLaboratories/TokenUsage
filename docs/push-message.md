@@ -172,6 +172,7 @@ The pace of one limit, in percent per day:
   "claude": {
     "read_at": 1798344000,
     "limits": [
+      {"window_minutes": 300, "percent": 0.0},
       {
         "window_minutes": 10080,
         "percent": 30.0,
@@ -221,7 +222,7 @@ The points of the graph for the 7-day limit. The first point is at `start`, and 
 
 `start` must be a time from 1970 to 9999, and `step_minutes` a number from 1 to 10080. The app cannot read a message with any other value.
 
-`five_hour` is optional. It holds the 5-hour windows of the same week, and the app draws them as a second line. It is in the history of the 7-day limit, because the 5-hour limit can be missing from a reading. Leave it out when there are no such windows. Each window is a list of whole numbers:
+`five_hour` is optional. It holds the 5-hour windows of the same week, and the app draws them as a second line. Leave it out when the reading has no 5-hour limit, so that the line goes away together with the bar, or when there are no such windows. Each window is a list of whole numbers:
 
 - The first number is the start of the window, in minutes after `start` of the history. It is from -300 to 10080, and negative when the window began before the week.
 - The next 1 to 5 numbers are the highest percent in each hour of the window. `0` means that no use was read in that hour, and the line has a gap there. The list ends at the newest hour with use.
