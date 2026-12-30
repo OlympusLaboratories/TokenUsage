@@ -147,11 +147,13 @@ Only an admin of the repository can push a version tag. The release signs all th
 2. Tag the newest commit that you read. Replace `COMMIT` with the long ID from its line, and `v1.2.0` with the new version. Do not use `origin/main` here, because it can move to a commit that you did not read.
 
    ```sh
-   git tag v1.2.0 COMMIT
+   git tag -m v1.2.0 v1.2.0 COMMIT
    git push origin v1.2.0
    ```
 
 [`release-android.yml`](.github/workflows/release-android.yml) then builds a signed APK and publishes it in a GitHub release. The tag must be `v` and three numbers. The first must be below 10000, and the last two must be below 100. Make each version higher than the last one, because Android refuses to install a lower version over a higher one.
+
+You cannot replace the APK of a published version. You also cannot use its version number again, even if you delete the release. To correct a mistake, release a higher version. This starts with the first version that you publish after you [make releases immutable](#make-releases-immutable).
 
 ### Limit who can use the signing key
 
@@ -182,6 +184,22 @@ Never store the signing key as a repository secret. A workflow on any branch can
      "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
      "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
    }'
+   ```
+
+### Make releases immutable
+
+Do this one time. You must be an admin of the repository. This setting is only in GitHub, not in a file of this repository. It protects only the versions that you publish after you turn it on.
+
+1. Turn on the setting.
+
+   ```sh
+   gh api -X PUT repos/OlympusLaboratories/TokenUsage/immutable-releases
+   ```
+
+2. Check the setting. The command must print `true`.
+
+   ```sh
+   gh api repos/OlympusLaboratories/TokenUsage/immutable-releases --jq .enabled
    ```
 
 ### Create the signing key

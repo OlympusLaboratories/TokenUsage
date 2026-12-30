@@ -106,14 +106,16 @@ restart. It does not start when a variable is missing.
 
 - **After a good read**, the next read is 5 minutes after the end of the round.
 - **After a failed read**, the provider waits 5, then 10, then 15 minutes. A longer `Retry-After` wins,
-  rounded up to a multiple of 5 minutes. A good read returns to 5 minutes. The other provider is not
-  affected.
+  rounded up to a multiple of 5 minutes. A `Retry-After` of more than 1 day is not used. A good read
+  returns to 5 minutes. The other provider is not affected.
 - **After a `login` failure**, the provider waits 5 minutes. The number of earlier failures stays the same.
 - **When only the credits fail**, the read is a good read. A `Retry-After` for the credits is not used.
 - **While a provider waits**, every message still has its last numbers, the reason and the next try.
 - **When Google refuses the message with both providers**, the log shows `Message not sent` with the reason.
   The service does not send that message again. The next round sends newer numbers,
   unless Google [rejected the push ID](#when-something-is-broken).
+- **When Google or Telegram needs more than 20 seconds for a send**, the log shows `not sent`, and the
+  service goes on. An alert or a Telegram message can then arrive twice.
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
 - **While an old copy finishes a read**, for example after a pod delete, the new copy waits until the old one
@@ -413,11 +415,13 @@ An amount has a `value` and a `unit`, such as `USD` or `credits`.
 A failure has a `kind`, a short `reason` and `retry_after_seconds`:
 
 - `login`: there is no login, it ended and was not renewed, or the provider refused it.
-- `rate_limited`: the provider answered 429. If it sent a `Retry-After`, as seconds or as a date,
-  `retry_after_seconds` holds the wait in seconds. It is always empty for Codex, which does not pass it
-  on. The reader never tries again by itself.
+- `rate_limited`: the provider answered 429.
 - `unavailable`: there was no answer, the answer cannot be read, or it was another error. An HTTP 403 is
   `login` for Claude and `unavailable` for Codex, because Codex treats only 401 as a refused login.
+
+For Claude, `retry_after_seconds` holds the wait in seconds when an HTTP error other than 401 and 403 has a
+`Retry-After` of 1 day at most, as seconds or as a date. It is always empty for Codex, which does not pass it
+on. The reader never tries again by itself.
 
 ## Compare the readers with the providers' own pages
 

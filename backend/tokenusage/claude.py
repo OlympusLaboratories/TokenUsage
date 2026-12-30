@@ -1,7 +1,6 @@
 import json
 import os
 import re
-import signal
 import subprocess
 import time
 import urllib.error
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote
 
+from tokenusage.deadline import deadline
 from tokenusage.reading import Amount, Credits, Failure, Limit, Reading
 
 API = "https://api.anthropic.com/api/oauth"
@@ -30,7 +30,7 @@ PLANS = {
 WINDOW_MINUTES = {"session": 5 * 60, "weekly_all": 7 * 24 * 60}
 ANSWER_SECONDS = 20
 RENEWAL_SECONDS = 120
-LONGEST_RETRY_AFTER_SECONDS = 999_999_999
+LONGEST_RETRY_AFTER_SECONDS = 24 * 60 * 60
 
 
 class ReadError(Exception):
@@ -111,10 +111,10 @@ def http_failure(error, login):
         if login.ended():
             return "login", "The Claude login ended and was not renewed"
         return "login", "Claude refused the login"
+    wait = retry_after_seconds(error.headers.get("Retry-After", ""))
     if error.code == 429:
-        wait = retry_after_seconds(error.headers.get("Retry-After", ""))
         return "rate_limited", "Claude limits how often usage can be read", wait
-    return "unavailable", f"Claude answered HTTP {error.code}"
+    return "unavailable", f"Claude answered HTTP {error.code}", wait
 
 
 def parsed(parse, body):
@@ -129,26 +129,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def give_up(*_):
-    raise ReadError("unavailable", "Claude did not answer")
-
-
 def ask(path, login, parse):
     headers = {"Authorization": f"Bearer {login.token}", "anthropic-beta": "oauth-2025-04-20"}
     request = urllib.request.Request(f"{API}/{path}", headers=headers)
-    signal.signal(signal.SIGALRM, give_up)
-    signal.alarm(ANSWER_SECONDS)
     try:
         opener = urllib.request.build_opener(NoRedirect)
-        with opener.open(request, timeout=ANSWER_SECONDS) as answer:
+        with deadline(ANSWER_SECONDS), opener.open(request, timeout=ANSWER_SECONDS) as answer:
             body = answer.read()
     except urllib.error.HTTPError as error:
         with error:
             raise ReadError(*http_failure(error, login)) from None
     except OSError, HTTPException, ValueError:
         raise ReadError("unavailable", "Claude did not answer") from None
-    finally:
-        signal.alarm(0)
     return parsed(parse, parsed(json.loads, body))
 
 

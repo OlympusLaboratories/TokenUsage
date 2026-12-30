@@ -4,6 +4,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -19,7 +20,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
 
-from tokenusage import faults, push, service, telegram
+from tokenusage import claude, faults, push, service, telegram
 from tokenusage.reading import Amount, Credits, Failure, Limit, Reading
 
 LIMITED = Failure("rate_limited", "Claude limits how often usage can be read")
@@ -30,6 +31,7 @@ CHECKS = {"requested_at": 0, "failures": 0, "usage": {}}
 HISTORY = {"start": START, "percents": [None, 1.0]}
 WINDOW = {"start": START, "readings": [[START, 1.0]]}
 DOWN = Failure("unavailable", "Claude did not answer")
+SLOW_ANSWERS = [b"HTTP/1.0 200 OK\r\nX: ", b"HTTP/1.0 200 OK\r\n\r\n"]
 BAD_KEY = {"error": "invalid_grant", "error_description": "Invalid JWT Signature."}
 SIGNAL_AT_EVERY_LINE = """
 import runpy, signal, sys
@@ -77,6 +79,7 @@ class Backend:
         self.sign_in = 200, {"access_token": "access", "expires_in": 3600}
         self.telegrams = []
         self.telegram_status = 200
+        self.slow_answers = {}
         self.rounds = 0
         self.stopped = False
         self.on_message = lambda: None
@@ -136,6 +139,8 @@ def backend(tmp_path, monkeypatch, private_key):
     class Google(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path in backend.slow_answers:
+                return self.send_slowly(backend.slow_answers[self.path])
             status, answer = backend.sign_in
             if self.path == "/botbot-token/sendMessage":
                 message = json.loads(body)
@@ -155,6 +160,13 @@ def backend(tmp_path, monkeypatch, private_key):
             self.send_response(status)
             self.end_headers()
             self.wfile.write(answer if isinstance(answer, bytes) else json.dumps(answer).encode())
+
+        def send_slowly(self, start):
+            self.wfile.write(start)
+            with suppress(OSError):
+                for _ in range(30):
+                    self.wfile.write(b"x")
+                    time.sleep(0.1)
 
         def log_message(self, *_):
             pass
@@ -266,6 +278,15 @@ def test_a_longer_retry_after_wins(backend, retry_after, minutes):
     first, second, *_ = backend.requests["claude"]
     assert 0 <= second - first - minutes * 60 < 100
     assert second - first >= retry_after
+
+
+@pytest.mark.parametrize("retry_after", ["86400", "999999999"])
+def test_the_stored_next_try_is_a_day_away_at_most(backend, retry_after):
+    seconds = claude.retry_after_seconds(retry_after)
+    backend.results["claude"] = [Failure("rate_limited", LIMITED.reason, seconds)]
+    backend.run(1)
+    checks = json.loads((backend.folder / "checks.json").read_text())["claude"]
+    assert checks["usage"]["next_try_at"] - checks["requested_at"] <= DAY
 
 
 def test_a_login_failure_waits_5_minutes_and_keeps_the_count(backend):
@@ -928,6 +949,29 @@ def test_an_unreachable_telegram_leaks_nothing_and_stops_nothing(backend, monkey
     assert "Telegram message not sent: ConnectionError" in caplog.text
     for secret in ("bot-token", "chat", "phone"):
         assert secret not in caplog.text
+
+
+@pytest.mark.parametrize("start", SLOW_ANSWERS)
+def test_a_slow_telegram_is_stopped_at_the_limit(backend, monkeypatch, caplog, start):
+    monkeypatch.setattr(telegram, "ANSWER_SECONDS", 1)
+    backend.slow_answers = {"/botbot-token/sendMessage": start}
+    refuse_logins(backend)
+    started = time.monotonic()
+    backend.run(1)
+    assert time.monotonic() - started < 2
+    assert "Telegram message not sent: TimeoutError" in caplog.text
+
+
+@pytest.mark.parametrize("start", SLOW_ANSWERS)
+@pytest.mark.parametrize("path", ["/token", "/v1/projects/example/messages:send"])
+def test_a_slow_google_is_stopped_and_is_no_fault(backend, monkeypatch, caplog, path, start):
+    monkeypatch.setattr(push, "ANSWER_SECONDS", 1)
+    backend.slow_answers = {path: start}
+    started = time.monotonic()
+    backend.run(1)
+    assert time.monotonic() - started < 2
+    assert "Message not sent: TimeoutError: No full answer in 1 seconds" in caplog.text
+    assert not backend.telegrams
 
 
 @pytest.mark.parametrize("name", ["telegram-token", "telegram-chat-id"])
