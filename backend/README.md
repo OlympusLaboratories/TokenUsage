@@ -113,6 +113,8 @@ restart. It does not start when a variable is missing.
 - **When Google refuses the message with both providers**, the log shows `Message not sent` with the reason.
   The service does not send that message again. The next round sends newer numbers,
   unless Google [rejected the push ID](#when-something-is-broken).
+- **When Google or Telegram needs more than 20 seconds for a send**, the log shows `not sent`, and the
+  service goes on. An alert or a Telegram message can then arrive twice.
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
 - **While an old copy finishes a read**, for example after a pod delete, the new copy waits until the old one
