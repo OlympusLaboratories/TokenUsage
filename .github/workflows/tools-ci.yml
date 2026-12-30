@@ -2,7 +2,6 @@ name: Tools CI
 
 on:
   pull_request:
-    paths: ['tools/**', backend/pyproject.toml, .github/workflows/tools-ci.yml]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
