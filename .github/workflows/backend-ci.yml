@@ -3,7 +3,6 @@ name: Backend CI
 on:
   workflow_call:
   pull_request:
-    paths: ['backend/**', .github/workflows/backend-ci.yml]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}

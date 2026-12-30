@@ -289,3 +289,56 @@ Do this one time. A release stops with an error if this secret is missing. The c
    ```
 
 3. Open the [secrets page](https://github.com/OlympusLaboratories/TokenUsage/settings/secrets/actions). It must show `ANDROID_GOOGLE_SERVICES_JSON`.
+
+## Protect the main branch
+
+Do this one time. You must be an admin of the repository. This setting is only in GitHub, not in a file of this repository.
+
+The rule stops every direct push to `main`, also from an admin. A pull request can merge only when:
+
+- The checks `android`, `backend` and `tools` passed.
+- An account with write access approved the last push. The account that made the push cannot approve it.
+
+1. Make the rule. App 15368 is GitHub Actions, so only a workflow can report these checks.
+
+   ```sh
+   gh api repos/OlympusLaboratories/TokenUsage/rulesets --input - <<< '{
+     "name": "Main branch",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+     "rules": [
+       {"type": "non_fast_forward"},
+       {"type": "pull_request", "parameters": {
+         "required_approving_review_count": 1,
+         "dismiss_stale_reviews_on_push": true,
+         "require_last_push_approval": true,
+         "require_code_owner_review": false,
+         "required_review_thread_resolution": false
+       }},
+       {"type": "required_status_checks", "parameters": {
+         "strict_required_status_checks_policy": false,
+         "required_status_checks": [
+           {"context": "android", "integration_id": 15368},
+           {"context": "backend", "integration_id": 15368},
+           {"context": "tools", "integration_id": 15368}
+         ]
+       }}
+     ]
+   }'
+   ```
+
+2. Check the rule. The command must print `android`, `backend` and `tools`.
+
+   ```sh
+   gh api repos/OlympusLaboratories/TokenUsage/rules/branches/main --jq '.[].parameters.required_status_checks[]?.context'
+   ```
+
+Never add `paths` or `paths-ignore` to the `pull_request` trigger of a required check. A check that does not start blocks the merge.
+
+If nobody can approve an urgent change, turn the rule off for that merge:
+
+1. Open the [rulesets page](https://github.com/OlympusLaboratories/TokenUsage/settings/rules) and select **Main branch**.
+2. Set the enforcement status to **Disabled** and select **Save changes**.
+3. Merge the pull request.
+4. Set the enforcement status to **Active** again and select **Save changes**.

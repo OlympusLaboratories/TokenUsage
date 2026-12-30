@@ -503,8 +503,8 @@ helm lint --strict chart --set image=test
 helm template token-usage chart --set image=test
 ```
 
-[`backend-ci.yml`](../.github/workflows/backend-ci.yml) runs the same checks on every pull request that
-changes `backend/`. They need no login and no key.
+[`backend-ci.yml`](../.github/workflows/backend-ci.yml) runs the same checks on every pull request.
+They need no login and no key.
 
 ## What was measured
 
