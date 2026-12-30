@@ -13,6 +13,7 @@ import java.time.ZoneId
 class HistoryGraph(context: Context, attributes: AttributeSet) : View(context, attributes) {
     private var lines = emptyList<List<Point>>()
     private var fiveHourLines = emptyList<List<Point>>()
+    private var forecast = emptyList<Point>()
     private var days = emptyList<Day>()
     private val grid = stroke(R.color.track, 1f)
     private val even = stroke(R.color.text_secondary, 1.5f).apply {
@@ -20,6 +21,9 @@ class HistoryGraph(context: Context, attributes: AttributeSet) : View(context, a
     }
     private val used = stroke(R.color.text, 2.5f)
     private val fiveHourUsed = stroke(R.color.text, 1f)
+    private val expected = stroke(R.color.text, 2.5f).apply {
+        pathEffect = DashPathEffect(floatArrayOf(dp(0.1f), dp(6f)), 0f)
+    }
     private val area = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
@@ -28,11 +32,13 @@ class HistoryGraph(context: Context, attributes: AttributeSet) : View(context, a
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
     }
 
-    fun show(history: History, windowMinutes: Int, color: Int, now: Long) {
+    fun show(history: History, windowMinutes: Int, color: Int, now: Long, forecast: List<Point>) {
         lines = lines(history, windowMinutes)
         fiveHourLines = fiveHourLines(history, windowMinutes, now)
         days = days(history.start, windowMinutes, ZoneId.systemDefault())
+        this.forecast = forecast
         used.color = color
+        expected.color = color
         area.color = color
         area.alpha = 40
         dot.color = color
@@ -69,6 +75,8 @@ class HistoryGraph(context: Context, attributes: AttributeSet) : View(context, a
         canvas.save()
         canvas.clipRect(left, 0f, left + width, this.height.toFloat())
         fiveHourLines.forEach { draw(it, fiveHourUsed) }
+        canvas.clipRect(left, top, left + width, bottom)
+        if (forecast.isNotEmpty()) draw(forecast, expected)
         canvas.restore()
         for (line in lines) {
             draw(line, used)

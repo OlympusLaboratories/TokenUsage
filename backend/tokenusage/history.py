@@ -1,3 +1,5 @@
+from math import isfinite
+
 from tokenusage.alert import RESET_SHIFT_SECONDS
 
 WINDOW_MINUTES = 7 * 24 * 60
@@ -17,25 +19,69 @@ def week(usage):
 
 
 def start_of(limit):
-    return limit["resets_at"] - WINDOW_MINUTES * 60
+    return limit["resets_at"] - limit["window_minutes"] * 60
+
+
+def window_at(start, stored):
+    if not stored:
+        return {"start": start}
+    if abs(start - stored["start"]) <= RESET_SHIFT_SECONDS:
+        return {name: value for name, value in stored.items() if name != "next_start"}
+    if abs(start - stored.get("next_start", 0)) <= RESET_SHIFT_SECONDS:
+        return {"start": start}
+    return stored | {"next_start": start}
+
+
+def is_window_of(limit, stored):
+    if not stored or "resets_at" not in limit:
+        return False
+    return abs(start_of(limit) - stored["start"]) <= STEP_MINUTES * 60
+
+
+def readings_of(limit, window):
+    if not is_window_of(limit, window) or "next_start" in window:
+        return []
+    return window["readings"]
 
 
 def add(history, usage):
     limit = week(usage)
     if not limit:
         return history
-    start = start_of(limit)
-    if history and abs(start - history["start"]) > RESET_SHIFT_SECONDS:
-        if abs(start - history.get("next_start", 0)) > RESET_SHIFT_SECONDS:
-            return history | {"next_start": start}
-        history = None
-    start, percents = (history["start"], history["percents"]) if history else (start, [])
+    history = window_at(start_of(limit), history)
+    if "next_start" in history:
+        return history
+    start, percents = history["start"], history.get("percents", [])
     age = usage["read_at"] - start
     if 0 <= age <= WINDOW_MINUTES * 60:
         point = round(age / (STEP_MINUTES * 60))
         percents = percents + [None] * (point + 1 - len(percents))
         percents[point] = max(percents[point] or 0, min(round(limit["percent"], 1), 100))
     return {"start": start, "percents": percents}
+
+
+def add_reading(window, limit, read_at):
+    window = window_at(start_of(limit), window)
+    if "next_start" in window:
+        return window
+    readings = [each for each in window.get("readings", []) if each[0] < read_at]
+    percent = limit["percent"]
+    if len(readings) > 1:
+        (_, before), (_, last) = readings[-2:]
+        if last < before and percent < before:
+            readings = readings[-1:]
+        elif last < before or last == before == percent:
+            readings = readings[:-1]
+    return window | {"readings": [*readings, [read_at, percent]]}
+
+
+def add_readings(windows, usage):
+    for window_minutes in (FIVE_HOURS // 60, WINDOW_MINUTES):
+        limit = timed_limit(usage, window_minutes)
+        if limit and isfinite(limit["percent"]):
+            name = str(window_minutes)
+            windows = windows | {name: add_reading(windows.get(name), limit, usage["read_at"])}
+    return windows
 
 
 def add_five_hour(windows, usage):
@@ -62,9 +108,7 @@ def five_hour_fields(week_start, windows):
 
 def with_history(usage, history, windows=()):
     limit = week(usage)
-    if not history or not limit:
-        return usage
-    if abs(start_of(limit) - history["start"]) > STEP_MINUTES * 60:
+    if not limit or not is_window_of(limit, history):
         return usage
     fields = {
         "start": history["start"],

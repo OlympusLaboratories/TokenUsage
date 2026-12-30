@@ -62,12 +62,14 @@ When a tall widget has no space for every line, it also shows Claude beside Code
 
 ### Use the app
 
-- **The graph** shows the use of both limits in this week:
+- **The graph** shows the use of both limits in this week, and where the 7-day limit is heading:
   - The thick line is the 7-day limit, with one point for every 2 hours.
   - The thin line is the 5-hour limit, with one point for every hour. It rises from 0% and drops back to 0% at each reset. A provider without a 5-hour limit has no thin line.
   - The dashed line is even use of the 7-day limit, which reaches 100% at the reset.
+  - The dotted line shows where the 7-day limit is at the reset if the pace of the last 24 hours continues. It stops at the top of the graph when that is more than 100%. It is not there in the first 24 hours of a week, or while the backend has less than 24 hours of readings.
 
   A line has a gap when the backend had no reading. The thin line also stops while no 5-hour window is open.
+- **Below the graph** are two paces of the 7-day limit, in percent per day: the recent pace, and the pace that uses exactly the rest by the reset. While the recent pace covers less than 24 hours, the app says how much. The recent pace can be off by about 1% a day, because the providers send whole percents.
 - **Theme**, under **Settings**, is **Match device**, **Light** or **Dark**. It changes the app and the widget.
 - **A notice at the top** shows when GitHub has a newer version. **Download** opens the [latest release](https://github.com/OlympusLaboratories/TokenUsage/releases/latest). The app looks for a new version each time it opens.
 
@@ -287,3 +289,56 @@ Do this one time. A release stops with an error if this secret is missing. The c
    ```
 
 3. Open the [secrets page](https://github.com/OlympusLaboratories/TokenUsage/settings/secrets/actions). It must show `ANDROID_GOOGLE_SERVICES_JSON`.
+
+## Protect the main branch
+
+Do this one time. You must be an admin of the repository. This setting is only in GitHub, not in a file of this repository.
+
+The rule stops every direct push to `main`, also from an admin. A pull request can merge only when:
+
+- The checks `android`, `backend` and `tools` passed.
+- An account with write access approved the last push. The account that made the push cannot approve it.
+
+1. Make the rule. App 15368 is GitHub Actions, so only a workflow can report these checks.
+
+   ```sh
+   gh api repos/OlympusLaboratories/TokenUsage/rulesets --input - <<< '{
+     "name": "Main branch",
+     "target": "branch",
+     "enforcement": "active",
+     "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+     "rules": [
+       {"type": "non_fast_forward"},
+       {"type": "pull_request", "parameters": {
+         "required_approving_review_count": 1,
+         "dismiss_stale_reviews_on_push": true,
+         "require_last_push_approval": true,
+         "require_code_owner_review": false,
+         "required_review_thread_resolution": false
+       }},
+       {"type": "required_status_checks", "parameters": {
+         "strict_required_status_checks_policy": false,
+         "required_status_checks": [
+           {"context": "android", "integration_id": 15368},
+           {"context": "backend", "integration_id": 15368},
+           {"context": "tools", "integration_id": 15368}
+         ]
+       }}
+     ]
+   }'
+   ```
+
+2. Check the rule. The command must print `android`, `backend` and `tools`.
+
+   ```sh
+   gh api repos/OlympusLaboratories/TokenUsage/rules/branches/main --jq '.[].parameters.required_status_checks[]?.context'
+   ```
+
+Never add `paths` or `paths-ignore` to the `pull_request` trigger of a required check. A check that does not start blocks the merge.
+
+If nobody can approve an urgent change, turn the rule off for that merge:
+
+1. Open the [rulesets page](https://github.com/OlympusLaboratories/TokenUsage/settings/rules) and select **Main branch**.
+2. Set the enforcement status to **Disabled** and select **Save changes**.
+3. Merge the pull request.
+4. Set the enforcement status to **Active** again and select **Save changes**.
