@@ -108,11 +108,27 @@ class MainActivity : Activity() {
             getString(R.string.no_history)
         } else {
             val even = evenPercent(history.start, limit.windowMinutes, now)
-            graph.show(history, limit.windowMinutes, getColor(providerColor(provider)), now)
+            val forecast = forecast(limit, now)
+            graph.show(history, limit.windowMinutes, getColor(providerColor(provider)), now, forecast)
             graph.contentDescription = getString(R.string.graph, PROVIDERS[provider], limit.percent, even)
-            val names = if (history.fiveHour.isEmpty()) "" else getString(R.string.two_lines) + " "
-            names + getString(R.string.even_use, even)
+            listOfNotNull(
+                getString(R.string.two_lines).takeIf { history.fiveHour.isNotEmpty() },
+                getString(R.string.even_use, even),
+                forecast.lastOrNull()?.let { getString(R.string.forecast, Math.round(it.y * 100)) },
+            ).joinToString(" ")
         }
+        val pace = limit?.let { paceAt(now, it) }
+        card.findViewById<View>(R.id.pace).visibility = if (pace == null) View.GONE else View.VISIBLE
+        card.findViewById<TextView>(R.id.pace).text = listOfNotNull(
+            pace?.recent?.let(::recentPace),
+            pace?.let { getString(R.string.even_pace, it.evenPercentPerDay) },
+        ).joinToString("\n")
+    }
+
+    private fun recentPace(recent: RecentPace) = if (coversAll(recent, WEEK_MINUTES)) {
+        getString(R.string.recent_pace, recent.percentPerDay)
+    } else {
+        getString(R.string.short_recent_pace, recent.percentPerDay, timeLeft(maxOf(recent.covers, 1), 0))
     }
 
     private fun showPushId() {

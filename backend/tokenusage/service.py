@@ -5,6 +5,7 @@ import signal
 import time
 from datetime import UTC, datetime
 from fcntl import LOCK_EX, LOCK_NB, flock
+from functools import partial
 from math import ceil
 from pathlib import Path
 from select import select
@@ -13,9 +14,11 @@ from google.auth.exceptions import GoogleAuthError
 
 from tokenusage import alert, claude, codex
 from tokenusage.faults import Faults
-from tokenusage.history import add, add_five_hour, with_history
+from tokenusage.history import add, add_five_hour, add_readings, readings_of, with_history
 from tokenusage.message import entry
+from tokenusage.pace import with_paces
 from tokenusage.reading import Failure, Reading
+from tokenusage.server import serve
 from tokenusage.state import save
 
 READERS = {"claude": claude.read, "codex": codex.read}
@@ -23,6 +26,8 @@ CHECK_SECONDS = 5 * 60
 LONGEST_BACKOFF_CHECKS = 3
 LOCK_CHECK_SECONDS = 1
 REPLACEABLE = {"priority": "normal", "collapse_key": "usage"}
+MOST_MESSAGE_BYTES = 4096
+PACED_WINDOWS = ("10080", "300")
 
 log = logging.getLogger("tokenusage")
 
@@ -40,22 +45,29 @@ class StopSignal:
 
 
 def stored(checks):
-    match {"alerted": {}, "history": None, "five_hour": []} | checks:
+    match {"alerted": {}, "history": None, "five_hour": [], "windows": {}} | checks:
         case {
             "requested_at": int() | float() | None,
             "failures": int(),
             "usage": dict(),
             "alerted": dict() as alerted,
             "history": {"start": int(), "percents": list()} | None as history,
-            "five_hour": list() as windows,
+            "five_hour": list() as five_hour,
+            "windows": dict() as windows,
         } as known:
             numbers = list(alerted.values())
-            whole_numbers = [each for start, percents in windows for each in (start, *percents)]
+            whole_numbers = [each for start, percents in five_hour for each in (start, *percents)]
+            for window in windows.values():
+                numbers += [window["start"], window.get("next_start", 0)]
+                numbers += [each for at, percent in window["readings"] for each in (at, percent)]
+            has_readings = all(window["readings"] for window in windows.values())
             if history:
                 numbers += [history.get("next_start", 0)]
                 numbers += [percent for percent in history["percents"] if percent is not None]
-            if all(isinstance(number, int | float) for number in numbers) and all(
-                isinstance(number, int) for number in whole_numbers
+            if (
+                has_readings
+                and all(isinstance(number, int | float) for number in numbers)
+                and all(isinstance(number, int) for number in whole_numbers)
             ):
                 return known
     raise ValueError
@@ -110,19 +122,51 @@ def check(provider, state, file):
     failures = before["failures"] + (failure.kind != "login") if failure else 0
     wait = checks_to_wait(failure, failures) * CHECK_SECONDS
     usage = entry(reading, before["usage"], int(now + wait))
-    history, five_hour = before["history"], before["five_hour"]
+    history, five_hour, windows = (before[name] for name in ("history", "five_hour", "windows"))
     if not failure:
         history, five_hour = add(history, usage), add_five_hour(five_hour, usage)
+        windows = add_readings(windows, usage)
     state[provider] = before | {
         "requested_at": now,
         "failures": failures,
         "usage": usage,
         "history": history,
         "five_hour": five_hour,
+        "windows": windows,
     }
     save(file, state)
     result = f"{failure.kind}: {failure.reason}" if failure else "read"
     log.info("%s: %s. Next check in %d minutes", provider, result, wait // 60)
+
+
+def facts(checks, paced_windows=PACED_WINDOWS):
+    usage = with_history(checks["usage"], checks["history"], checks["five_hour"])
+    return with_paces(usage, checks["windows"], paced_windows, time.time())
+
+
+def message(state):
+    for count in range(len(PACED_WINDOWS), -1, -1):
+        usage = {name: facts(checks, PACED_WINDOWS[:count]) for name, checks in state.items()}
+        text = json.dumps(usage, separators=(",", ":"))
+        if len("usage" + text) <= MOST_MESSAGE_BYTES:
+            break
+    return text
+
+
+def answer_for(checks):
+    usage = facts(checks)
+    if "read_at" not in usage:
+        return usage
+    limits = []
+    for limit in usage["limits"]:
+        window = checks["windows"].get(str(limit["window_minutes"]))
+        limits.append(limit | {"readings": readings_of(limit, window)})
+    return usage | {"age_seconds": int(time.time()) - usage["read_at"], "limits": limits}
+
+
+def answer():
+    state = load(Path(os.environ["STATE_DIR"], "checks.json"))
+    return {provider: answer_for(checks) for provider, checks in state.items()}
 
 
 def send(name, faults, data, android):
@@ -164,15 +208,11 @@ def check_in_rounds(stopping):
                 check(provider, state, file)
             else:
                 log.info("%s: not checked, because it is backing off", provider)
-        usage = {
-            provider: with_history(checks["usage"], checks["history"], checks["five_hour"])
-            for provider, checks in state.items()
-        }
-        message = json.dumps(usage, separators=(",", ":"))
-        send("Message", faults, {"usage": message}, REPLACEABLE)
+        send("Message", faults, {"usage": message(state)}, REPLACEABLE)
         for provider in READERS:
             send_alerts(provider, state, file, faults, stopping)
         if not stopping.is_set():
+            usage = {provider: checks["usage"] for provider, checks in state.items()}
             faults.report(usage)
             if "failure" not in usage["claude"]:
                 faults.warn_before_claude_sign_in_ends(claude.sign_in_ends_at())
@@ -187,16 +227,17 @@ def take(lock):
     return True
 
 
-def run(stopping):
+def run(stopping, on_lock=lambda: None):
     with Path(os.environ["STATE_DIR"], "lock").open("w") as lock:
         if not take(lock):
             log.info("Waiting until the other copy of the service stops")
         while not take(lock):
             if stopping.wait(LOCK_CHECK_SECONDS):
                 return
+        on_lock()
         check_in_rounds(stopping)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    run(StopSignal())
+    run(StopSignal(), partial(serve, int(os.environ["PORT"]), answer))

@@ -32,6 +32,19 @@ def history(percent, resets_at, five_hour, five_hour_resets_at):
     return fields
 
 
+def pace(percent, resets_in):
+    days_left = resets_in / DAY
+    per_day = percent / (7 - days_left)
+    return {
+        "recent": {
+            "percent_per_day": round(per_day, 1),
+            "covers_minutes": 1440,
+            "percent_at_reset": round(percent + per_day * days_left, 1),
+        },
+        "even": {"percent_per_day": round((100 - percent) / days_left, 1)},
+    }
+
+
 def reading(plan, five_hour, seven_day, minutes_ago=0, five_hour_reset=2 * HOUR + 33 * MINUTE):
     now = int(time.time())
     seven_day_reset = now + 3 * DAY + 19 * HOUR + 30 * MINUTE
@@ -42,6 +55,7 @@ def reading(plan, five_hour, seven_day, minutes_ago=0, five_hour_reset=2 * HOUR 
             "percent": seven_day,
             "resets_at": seven_day_reset,
             "history": history(seven_day, seven_day_reset, five_hour, now + five_hour_reset),
+            "pace": pace(seven_day, seven_day_reset - now),
         },
     ]
     return {
@@ -76,7 +90,11 @@ CASES = (
             "Below Resets in: 2h 30m for 5-hour and 3d 19h for 7-day.\n"
             "At the bottom: Updated, with the time of now. No text changes every second.\n"
             "Tap the widget. The app shows the same numbers and a graph for each provider.\n"
-            "In each graph, a thin line for the 5-hour limit rises and drops to 0% at each reset."
+            "In each graph, a thin line for the 5-hour limit rises and drops to 0% at each reset.\n"
+            "The dotted line of Claude ends at 68% on the right side. Below the graph are a recent\n"
+            "pace of 10% a day, and 18% a day to use the rest.\n"
+            "The dotted line of Codex leaves the graph at 100%, because it leads to 138%. Below the\n"
+            "graph are 20% and 10% a day."
         ),
     ),
     (
@@ -215,7 +233,7 @@ def main():
     push_id = input("Push ID from the app: ").strip()
     for number, (title, usage, expected) in enumerate(CASES, 1):
         input(f"\n{number} of {len(CASES)}: {title}. Press Enter to send.")
-        data = {"usage": json.dumps(usage())}
+        data = {"usage": json.dumps(usage(), separators=(",", ":"))}
         send(project, push_id, token, data, {"priority": "normal", "collapse_key": "usage"})
         print(f"Sent. The widget must show this:\n{expected}")
 
