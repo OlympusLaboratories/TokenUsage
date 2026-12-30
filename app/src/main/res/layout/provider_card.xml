@@ -27,5 +27,10 @@
             android:layout_width="match_parent"
             android:layout_height="168dp"
             android:layout_marginTop="8dp" />
+
+        <TextView
+            android:id="@+id/pace"
+            style="@style/Note"
+            android:layout_marginTop="8dp" />
     </LinearLayout>
 </LinearLayout>

@@ -418,6 +418,72 @@ class UsageTest {
         }
     }
 
+    private fun withPace(pace: String, windowMinutes: Int = 10080) =
+        """{"codex": {"read_at": 1, "limits": [{"window_minutes": $windowMinutes, "percent": 7.0, "pace": $pace}]}}"""
+
+    private fun recent(perDay: String = "9.6", covers: String = "1440", atReset: String = "130.4") =
+        """{"recent": {"percent_per_day": $perDay, "covers_minutes": $covers, "percent_at_reset": $atReset}, "even": {"percent_per_day": 14.4}}"""
+
+    @Test
+    fun thePaceOfThe7DayLimitIsRead() {
+        fun pace(json: String, windowMinutes: Int = 10080) =
+            parse(merge(null, withPace(json, windowMinutes))).getValue("codex").limits.single().pace
+        assertEquals(Pace(14, RecentPace(10, DAY, 130)), pace(recent()))
+        assertEquals(Pace(14), pace("""{"even": {"percent_per_day": 14.4}, "average": {"percent_per_day": "soon"}}"""))
+        assertNull(pace("null"))
+        assertNull(pace("""{"even": "soon"}""", windowMinutes = 300))
+    }
+
+    @Test
+    fun aSavedPaceThatCannotBeReadLosesOnlyThePace() {
+        val unreadable = NOT_FINITE.map { recent(perDay = "\"$it\"") } +
+            NOT_FINITE.map { recent(atReset = "\"$it\"") } +
+            listOf("-1", "10081", "\"long\"").map { recent(covers = it) } +
+            listOf("{}", """{"even": {}}""", """{"even": {"percent_per_day": 14.4}, "recent": {}}""")
+        for (pace in unreadable) {
+            assertThrows(pace, JSONException::class.java) { merge(null, withPace(pace)) }
+            assertEquals(pace, listOf(Limit(10080, 7, null)), parse(withPace(pace)).getValue("codex").limits)
+        }
+    }
+
+    private fun paced(covers: Long = DAY, percentAtReset: Int = 80, percents: List<Float?> = listOf(0f, 30f)) =
+        Limit(WEEK_MINUTES, 30, NOW + 7 * DAY, History(NOW, 2 * DAY, percents), Pace(14, RecentPace(10, covers, percentAtReset)))
+
+    @Test
+    fun theForecastGoesFromTheNewestPointToTheReset() {
+        val newest = Point(2 / 7f, 0.3f)
+        assertEquals(listOf(newest, Point(1f, 0.8f)), forecast(paced(), NOW + 2 * DAY))
+        assertEquals(listOf(newest, Point(1f, 1.3f)), forecast(paced(percentAtReset = 130, percents = listOf(null, 30f, null)), NOW + 3 * DAY))
+    }
+
+    @Test
+    fun theForecastStaysInTheLastHoursBeforeTheReset() {
+        val limit = paced().copy(history = History(NOW, 42 * HOUR, listOf(0f, 1f, 2f, 3f, 4f)))
+        assertEquals(listOf(Point(1 - 1 / 168f, 0.04f), Point(1f, 0.8f)), forecast(limit, NOW + 7 * DAY - HOUR))
+        assertEquals(Point(1f, 0.8f), forecast(limit, NOW + 7 * DAY - 1).last())
+    }
+
+    @Test
+    fun thereIsNoForecastWithoutAFullDayOrAPoint() {
+        val none = listOf(
+            paced(covers = DAY - MINUTE),
+            paced(percents = listOf(null)),
+            paced().copy(history = null),
+            paced().copy(pace = null),
+            paced().copy(pace = Pace(14)),
+        )
+        for (limit in none) assertEquals(emptyList<Point>(), forecast(limit, NOW + 2 * DAY))
+    }
+
+    @Test
+    fun thePaceAndTheForecastEndAtTheReset() {
+        val limit = paced()
+        assertEquals(limit.pace, paceAt(NOW + 7 * DAY - 1, limit))
+        assertNull(paceAt(NOW + 7 * DAY, limit))
+        assertEquals(emptyList<Point>(), forecast(limit, NOW + 7 * DAY))
+        assertNull(paceAt(NOW, limit.copy(resetsAt = null)))
+    }
+
     @Test
     fun aGapInTheHistoryBreaksTheLine() {
         val history = History(NOW, 42 * HOUR, listOf(null, 10f, 20f, null, null, 50f))
@@ -447,6 +513,8 @@ class UsageTest {
         val messages = examples.filter { example -> PROVIDERS.keys.any(JSONObject(example)::has) }
         assertEquals(5, messages.size)
         assertEquals(1, messages.count { "five_hour" in it })
+        val paces = messages.flatMap { parse(it).values }.flatMap { it.limits }.mapNotNull { it.pace }
+        assertEquals(listOf(Pace(14, RecentPace(10, DAY, 80))), paces)
         for (message in messages) {
             assertTrue(parse(merge(null, message)).values.all { it.limits.isNotEmpty() || it.failure != null })
             assertTrue(JSONObject(message).toString().toByteArray().size <= 4096)

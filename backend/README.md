@@ -1,7 +1,7 @@
 # Backend image
 
 An arm64 image with the official `claude` and `codex` programs, a usage reader for each, and a service
-that sends the readings to the phone. Each program keeps its login on the `/logins` volume, never in the
+that sends the readings to the phone and [gives them to other programs](#ask-for-the-facts). Each program keeps its login on the `/logins` volume, never in the
 image.
 
 ## Build and start
@@ -97,6 +97,7 @@ docker stop -t 210 tokenusage
 | `TELEGRAM_TOKEN_FILE` | The path of the file with the bot token |
 | `TELEGRAM_CHAT_ID_FILE` | The path of the file with the chat ID |
 | `STATE_DIR` | The folder for the stored state. The image sets it to `/logins/state`. |
+| `PORT` | The port that [answers requests](#ask-for-the-facts). The image sets it to `8080`. |
 
 The service reads a file again each time it needs it, so a new key, push ID, token or chat ID needs no
 restart. It does not start when a variable is missing.
@@ -118,11 +119,12 @@ restart. It does not start when a variable is missing.
 - **After a restart**, the service waits for the rest of the 5 minutes. It waits the full 5 minutes if it
   was killed during a read, or if it cannot read its state.
 - **While an old copy finishes a read**, for example after a pod delete, the new copy waits until the old one
-  stops. Then it loads the state. The log shows `Waiting until the other copy of the service stops`.
+  stops. Then it loads the state and starts to [answer requests](#ask-for-the-facts). The log shows
+  `Waiting until the other copy of the service stops`.
 
 `checks.json` in `STATE_DIR` holds the time of the last request, the number of failures, the last numbers,
-the last alert of each limit, the [history](#the-history-of-the-7-day-limit) and the
-[5-hour windows](#the-5-hour-windows), for each provider. When the service cannot write this file, it stops
+the last alert of each limit, the [history](#the-history-of-the-7-day-limit), the
+[5-hour windows](#the-5-hour-windows) and the [readings](#the-readings-and-the-pace), for each provider. When the service cannot write this file, it stops
 before it reads.
 
 `lock` in `STATE_DIR` is an empty file. Only the copy of the service that locks it reads the providers. Never
@@ -150,6 +152,25 @@ that history, the message has no 5-hour windows.
 - **Another reset time starts a new window**, when it differs by more than 10 minutes.
 - **A reading of 0%, without a reset time or without the limit adds nothing.** So one wrong reading of 0% does
   not look like a reset, and a provider without a 5-hour limit has no windows.
+
+### The readings and the pace
+
+For each limit, the service keeps the readings of the current window, and calculates the
+[pace](../docs/push-message.md#pace) from them. Every message has the pace, except in the cases listed there.
+A limit at 0% keeps its pace while a new reset time is not confirmed, because that pace needs no earlier
+readings.
+
+- **A reading between two equal ones is not kept**, because it adds nothing. So a week has about 200 readings
+  or fewer when the percents are whole numbers.
+- **A fall in the percent counts only when the next reading confirms it.** If the next reading is as high as
+  before, the service forgets the fall. If not, it forgets the readings before the fall.
+- **A new window starts with no readings**, after a second reading with the new reset time, as for the
+  history.
+- **When the clock goes back**, a new reading removes the readings that are not earlier.
+- **The recent pace covers the last seventh of the window**, 24 hours or about 43 minutes. The percent at the
+  start of that time is on a straight line between the two readings around it. The pace covers less time when
+  the window or its readings are shorter, for example on the first day after an update from a version without
+  these readings.
 
 ### When the service sends an alert
 
@@ -201,6 +222,53 @@ the cluster, [sign in inside the pod](#sign-in-inside-the-pod).
   login stops working.
 - **Codex gets no warning**, because it does not show when its login ends.
 
+## Ask for the facts
+
+`GET /usage` on `PORT` gives the newest facts as JSON. It reads `checks.json` and never asks a provider. There
+is no other page, no token and no advice about what to do.
+
+```sh
+docker exec tokenusage python -c 'from urllib.request import urlopen; print(urlopen("http://localhost:8080/usage").read().decode())'
+```
+
+The answer has the format of the [message to the phone](../docs/push-message.md#usage), with every pace and
+these two fields more:
+
+| Field | Meaning |
+|---|---|
+| `age_seconds` | The time since `read_at`. Each provider has it, unless there was no good reading yet. |
+| `readings` | The [stored readings](#the-readings-and-the-pace) of the current window of a limit, as a list of a time and a percent. It is empty while a new reset time is not confirmed. The last one can be a fall that is not confirmed. |
+
+```json
+{
+  "claude": {
+    "read_at": 1798344000,
+    "age_seconds": 42,
+    "plan": "Max 5x",
+    "limits": [
+      {
+        "window_minutes": 10080,
+        "percent": 30.0,
+        "resets_at": 1798776000,
+        "pace": {
+          "recent": {"percent_per_day": 10.0, "covers_minutes": 1440, "percent_at_reset": 80.0},
+          "average": {"percent_per_day": 15.0, "percent_at_reset": 105.0, "runs_out_at": 1798747200},
+          "even": {"percent_per_day": 14.0}
+        },
+        "readings": [[1798257600, 20.0], [1798344000, 30.0]]
+      }
+    ],
+    "next_try_at": 1798344300
+  },
+  "codex": {
+    "failure": {"kind": "login", "reason": "Codex refused the login"},
+    "next_try_at": 1798344300
+  }
+}
+```
+
+This example has no `history`, to keep it short.
+
 ## Run it in the cluster
 
 The [chart](chart) runs one copy of the service in the namespace `token-usage`. The logins,
@@ -218,6 +286,29 @@ The namespace needs the image pull secret `homelab-pull-secret` and access to th
 
 The pod does not start until every entry has a value. A changed value reaches the service in about an hour,
 without a restart.
+
+### Let another namespace ask for the facts
+
+The Service `token-usage` in the namespace `token-usage` passes port 8080 to the pod. The chart gives it no
+public address. Its [traffic rule](chart/templates/networkpolicy.yaml) lets no other pod in.
+
+To allow one namespace, add these lines to the `spec` of that rule in a pull request. Replace `NAMESPACE` with
+the name of that namespace.
+
+```yaml
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: NAMESPACE
+      ports:
+        - port: 8080
+```
+
+Never leave out `from`, because the rule then allows everybody.
+
+**The rule stops pods only.** It does not stop a program that runs on the node of the pod, or a pod there that
+uses the network of the node.
 
 ### Sign in inside the pod
 
@@ -412,8 +503,8 @@ helm lint --strict chart --set image=test
 helm template token-usage chart --set image=test
 ```
 
-[`backend-ci.yml`](../.github/workflows/backend-ci.yml) runs the same checks on every pull request that
-changes `backend/`. They need no login and no key.
+[`backend-ci.yml`](../.github/workflows/backend-ci.yml) runs the same checks on every pull request.
+They need no login and no key.
 
 ## What was measured
 
