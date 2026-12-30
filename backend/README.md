@@ -463,6 +463,6 @@ and Telegram accepted the message that it works again.
 - The image on a Raspberry Pi.
 - A change of the stored push ID while the service runs.
 - A push ID that ended because the app was removed.
-- A sending key from another Firebase project. If Google answers `UNREGISTERED` to it, the service blocks a
-  valid push ID, also after you store the right key. To end the block, delete `faults.json` and restart the
-  service at once.
+- A sending key from another Firebase project. If Google answers `UNREGISTERED` to it, the service keeps
+  blocking a valid push ID, even after you store the right key. To end the block, delete `faults.json` and
+  restart the service at once.
