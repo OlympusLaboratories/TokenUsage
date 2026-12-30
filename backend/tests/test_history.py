@@ -1,6 +1,6 @@
 import pytest
 
-from tokenusage.history import add, add_five_hour, with_history
+from tokenusage.history import add, add_five_hour, add_readings, with_history
 
 MINUTE = 60
 HOUR = 60 * MINUTE
@@ -227,3 +227,89 @@ def test_the_history_has_the_5_hour_windows_that_overlap_the_week():
     }
     _, without = with_history(usage(START, 3.0), history, windows[:1])["limits"]
     assert "five_hour" not in without["history"]
+
+
+def readings_after(*usages, windows=None):
+    windows = windows or {}
+    for each in usages:
+        windows = add_readings(windows, each)
+    return windows
+
+
+def every_5_minutes(*percents, start=START):
+    return [usage(start + n * 5 * MINUTE, percent, start) for n, percent in enumerate(percents)]
+
+
+def percents_of(windows):
+    return [percent for _, percent in windows["10080"]["readings"]]
+
+
+def test_the_readings_of_both_limits_are_kept_with_their_times():
+    both = usage(START + HOUR, 7.5)
+    both["limits"][0]["resets_at"] = START + 4 * HOUR
+    assert readings_after(both) == {
+        "300": {"start": START - HOUR, "readings": [[START + HOUR, 99.0]]},
+        "10080": {"start": START, "readings": [[START + HOUR, 7.5]]},
+    }
+
+
+def test_a_reading_between_two_equal_ones_is_not_kept():
+    windows = readings_after(*every_5_minutes(5.0, 5.0, 5.0, 5.0, 6.0, 6.0))
+    assert windows["10080"]["readings"] == [
+        [START, 5.0],
+        [START + 15 * MINUTE, 5.0],
+        [START + 20 * MINUTE, 6.0],
+        [START + 25 * MINUTE, 6.0],
+    ]
+    week = [usage(time, 0.0) for time in range(START, START + WEEK, 5 * MINUTE)]
+    assert len(readings_after(*week)["10080"]["readings"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("read", "kept"),
+    [
+        ([7.0, 0.0], [7.0, 0.0]),
+        ([7.0, 0.0, 7.0], [7.0, 7.0]),
+        ([7.0, 0.0, 8.0], [7.0, 8.0]),
+        ([7.0, 0.0, 7.0, 0.0, 7.0], [7.0, 7.0, 7.0]),
+        ([5.0, 7.0, 0.0, 0.0], [0.0, 0.0]),
+        ([5.0, 7.0, 0.0, 3.0], [0.0, 3.0]),
+        ([7.0, 5.0, 3.0], [5.0, 3.0]),
+        ([7.0, 5.0, 3.0, 5.0], [5.0, 5.0]),
+    ],
+)
+def test_a_fall_counts_only_when_the_next_reading_confirms_it(read, kept):
+    assert percents_of(readings_after(*every_5_minutes(*read))) == kept
+
+
+def test_the_readings_start_again_only_at_a_confirmed_reset():
+    before = readings_after(usage(START, 7.0))
+    wrong = readings_after(usage(START + 5 * MINUTE, 0.0, START + 5 * HOUR), windows=before)
+    assert percents_of(wrong) == [7.0]
+    back = readings_after(usage(START + 10 * MINUTE, 7.0), windows=wrong)
+    assert back["10080"].keys() == {"start", "readings"}
+    new = START + WEEK
+    reset = readings_after(*every_5_minutes(0.0, 1.0, 2.0, start=new), windows=before)
+    assert reset["10080"] == {
+        "start": new,
+        "readings": [[new + 5 * MINUTE, 1.0], [new + 10 * MINUTE, 2.0]],
+    }
+
+
+def test_readings_without_a_reset_time_are_not_kept():
+    before = readings_after(usage(START, 7.0))
+    timeless = {"read_at": START, "limits": [{"window_minutes": 10080, "percent": 9.0}]}
+    assert readings_after(timeless, {"read_at": START, "limits": []}, windows=before) == before
+
+
+@pytest.mark.parametrize("percent", [float("nan"), float("inf")])
+def test_a_percent_that_is_not_finite_is_no_reading(percent):
+    assert readings_after(usage(START, percent)) == {}
+    before = readings_after(usage(START, 7.0))
+    assert readings_after(usage(START + 5 * MINUTE, percent), windows=before) == before
+
+
+def test_earlier_readings_are_never_changed():
+    first = readings_after(*every_5_minutes(3.0, 3.0))
+    readings_after(usage(START + HOUR, 3.0), usage(START + 2 * HOUR, 4.0), windows=first)
+    assert first["10080"]["readings"] == [[START, 3.0], [START + 5 * MINUTE, 3.0]]

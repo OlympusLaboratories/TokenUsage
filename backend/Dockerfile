@@ -17,6 +17,7 @@ RUN useradd --uid 1000 --create-home tokenusage \
 ENV CLAUDE_CONFIG_DIR=/logins/claude \
     CODEX_HOME=/logins/codex \
     STATE_DIR=/logins/state \
+    PORT=8080 \
     DISABLE_AUTOUPDATER=1
 USER tokenusage
 WORKDIR /home/tokenusage

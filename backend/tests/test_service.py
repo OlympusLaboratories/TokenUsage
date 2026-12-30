@@ -1,5 +1,6 @@
 import json
 import logging
+import socket
 import subprocess
 import sys
 import time
@@ -11,6 +12,8 @@ from itertools import pairwise
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
+from urllib.error import URLError
+from urllib.request import urlopen
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -25,6 +28,7 @@ START = 1_798_344_000
 DAY = 24 * 60 * 60
 CHECKS = {"requested_at": 0, "failures": 0, "usage": {}}
 HISTORY = {"start": START, "percents": [None, 1.0]}
+WINDOW = {"start": START, "readings": [[START, 1.0]]}
 DOWN = Failure("unavailable", "Claude did not answer")
 BAD_KEY = {"error": "invalid_grant", "error_description": "Invalid JWT Signature."}
 SIGNAL_AT_EVERY_LINE = """
@@ -170,6 +174,7 @@ def backend(tmp_path, monkeypatch, private_key):
     (tmp_path / "telegram-token").write_text("bot-token\n")
     (tmp_path / "telegram-chat-id").write_text("chat\n")
     monkeypatch.setenv("STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PORT", "0")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("FIREBASE_KEY_FILE", str(tmp_path / "key.json"))
     monkeypatch.setenv("PUSH_ID_FILE", str(tmp_path / "push-id"))
@@ -373,6 +378,20 @@ def test_a_restart_keeps_the_backoff_and_the_numbers(backend):
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"five_hour": [[START, ["1"]]]}}),
         json.dumps({"claude": CHECKS | {"five_hour": [[START + 0.5, [42]]]}, "codex": CHECKS}),
         json.dumps({"claude": CHECKS, "codex": CHECKS | {"five_hour": [[START, [42.0]]]}}),
+        json.dumps({"claude": CHECKS | {"windows": []}, "codex": CHECKS}),
+        json.dumps({"claude": CHECKS, "codex": CHECKS | {"windows": {"300": {"start": START}}}}),
+        json.dumps(
+            {"claude": CHECKS | {"windows": {"300": WINDOW | {"start": "now"}}}, "codex": CHECKS}
+        ),
+        json.dumps(
+            {"claude": CHECKS, "codex": CHECKS | {"windows": {"300": WINDOW | {"readings": []}}}}
+        ),
+        json.dumps(
+            {
+                "claude": CHECKS | {"windows": {"300": WINDOW | {"readings": [[START, "1"]]}}},
+                "codex": CHECKS,
+            }
+        ),
     ],
 )
 def test_an_unreadable_state_counts_as_a_read_just_now(backend, text):
@@ -519,35 +538,68 @@ def test_the_history_grows_through_failures_and_restarts(backend):
     backend.results["claude"] = [at(4.0, 10080, 6 * DAY)]
     backend.run(1)
     first, second, failed, last = (week(usage["claude"]) for usage in usages(backend))
+    assert "recent" not in first["pace"]
+    assert second["pace"]["recent"]["covers_minutes"] == 5
+    assert failed["pace"] == second["pace"]
+    assert last["pace"]["recent"]["covers_minutes"] > 120
     start = {"start": START - DAY, "step_minutes": 120}
     assert first["history"] == start | {"percents": [None] * 12 + [1.0]}
     assert second["history"] == failed["history"] == start | {"percents": [None] * 12 + [2.0]}
     assert last["history"] == start | {"percents": [None] * 12 + [2.0, 4.0]}
 
 
-def test_an_alert_has_no_history(backend):
+def test_an_alert_has_no_history_and_no_pace(backend):
     backend.results["claude"] = [at(95.0, 10080, 6 * DAY)]
     backend.run(1)
-    assert "history" in week(json.loads(backend.messages[0]["data"]["usage"])["claude"])
-    assert "history" not in alerts(backend)[0]
+    sent = week(json.loads(backend.messages[0]["data"]["usage"])["claude"])
+    assert sent.keys() - alerts(backend)[0].keys() == {"history", "pace"}
+
+
+def largest_state(percent, five_hour_windows=35):
+    money = Amount(Decimal("12345.67"), "USD")
+    reason = Failure("unavailable", "Claude sent an answer that cannot be read")
+    credits = Credits(money, money, money, money, failure=reason)
+    ends_at = datetime.fromtimestamp(START + 600, UTC)
+    window_ends_at = datetime.fromtimestamp(START + 600 + 3 * 3600, UTC)
+    limits = Limit(300, 99.123456789, window_ends_at), Limit(10080, 99.123456789, ends_at)
+    largest = Reading("claude", ends_at, limits, credits, plan="Business Premium")
+    start = START + 600 - 7 * DAY
+    windows = [[start - 4 * 3600 + number * 5 * 3600, [100] * 5] for number in range(35)]
+    readings = [[START - DAY, 0.123456789], [START - 1, 99.123456789]]
+    checks = CHECKS | {
+        "history": {"start": start, "percents": [percent] * 85},
+        "five_hour": windows[35 - five_hour_windows :],
+        "windows": {
+            "300": {"start": START + 600 - 2 * 3600, "readings": readings},
+            "10080": {"start": start, "readings": readings},
+        },
+        "usage": service.entry(largest, {}, START + 900) | {"read_at": START},
+    }
+    return largest, reason, {"claude": checks, "codex": checks}
+
+
+def limits_with_a_pace(message):
+    limits = [limit for usage in json.loads(message).values() for limit in usage["limits"]]
+    return {limit["window_minutes"] for limit in limits if "pace" in limit}
+
+
+def test_an_oversize_message_loses_the_5_hour_paces_first_and_nothing_else(backend):
+    kept = []
+    for number in range(36):
+        message = service.message(largest_state(99.1, number)[-1])
+        assert len("usage" + message) <= 4096
+        assert len(week(json.loads(message)["codex"])["history"].get("five_hour", [])) == number
+        kept.append(limits_with_a_pace(message))
+    assert [each for each, before in zip(kept, [None, *kept]) if each != before] == [
+        {300, 10080},
+        {10080},
+        set(),
+    ]
 
 
 @pytest.mark.parametrize("percent", [99.1, 100.0])
 def test_the_largest_message_fits(backend, percent):
-    money = Amount(Decimal("12345.67"), "USD")
-    reason = Failure("unavailable", "Claude sent an answer that cannot be read")
-    credits = Credits(money, money, money, money, failure=reason)
-    ends_at = datetime.fromtimestamp(START + 60, UTC)
-    window_ends_at = datetime.fromtimestamp(START + 60 + 3 * 3600, UTC)
-    limits = Limit(300, 99.123456789, window_ends_at), Limit(10080, 99.123456789, ends_at)
-    largest = Reading("claude", ends_at, limits, credits, plan="Business Premium")
-    start = START + 60 - 7 * DAY
-    windows = [[start - 4 * 3600 + number * 5 * 3600, [100] * 5] for number in range(35)]
-    checks = CHECKS | {
-        "history": {"start": start, "percents": [percent] * 84},
-        "five_hour": windows,
-    }
-    state = {"claude": checks, "codex": checks}
+    largest, reason, state = largest_state(percent)
     (backend.folder / "checks.json").write_text(json.dumps(state))
     backend.results = {provider: [largest, reason] for provider in backend.requests}
     backend.run(2)
@@ -557,6 +609,92 @@ def test_the_largest_message_fits(backend, percent):
     assert len(history["percents"]) == 85
     assert [len(window) for window in history["five_hour"]] == [6] * 35
     assert len("usage" + message["usage"]) <= 4096
+
+
+@pytest.fixture
+def ask(backend):
+    server = service.serve(0, service.answer)
+
+    def ask():
+        with urlopen(f"http://127.0.0.1:{server.server_port}/usage", timeout=10) as answer:
+            return json.load(answer)
+
+    yield ask
+    server.shutdown()
+    server.server_close()
+
+
+def test_the_answer_has_the_facts_of_the_message_with_the_readings_and_their_age(backend, ask):
+    backend.results["claude"] = [
+        at(percent, 300) + at(percent, 10080, 6 * DAY) for percent in (20.0, 0.0, 21.0)
+    ]
+    backend.run(3)
+    answer = ask()
+    sent = usages(backend)[-1]
+    first, _, last = backend.requests["claude"]
+    for limit in answer["claude"]["limits"]:
+        assert limit.pop("readings") == [[first, 20.0], [last, 21.0]]
+        assert limit["pace"].keys() == {"recent", "average", "even"}
+    assert [limit.pop("readings") for limit in answer["codex"]["limits"]] == [[]]
+    for provider, usage in answer.items():
+        assert usage.pop("age_seconds") == backend.now - sent[provider]["read_at"]
+    assert answer == sent
+
+
+def test_ten_requests_ask_no_provider(backend, ask):
+    backend.run(1)
+    asked = {provider: list(times) for provider, times in backend.requests.items()}
+    answers = [ask() for _ in range(10)]
+    assert answers == answers[:1] * 10
+    assert backend.requests == asked
+
+
+def test_the_answer_of_a_failed_provider_keeps_its_last_numbers(backend, ask):
+    backend.results["claude"] = [at(42.0, 10080, 6 * DAY), LIMITED]
+    backend.run(2)
+    claude = ask()["claude"]
+    assert week(claude)["percent"] == 42.0
+    assert week(claude)["readings"] == [[START, 42.0]]
+    assert (claude["read_at"], claude["age_seconds"]) == (START, backend.now - START)
+    assert claude["failure"] == {"kind": "rate_limited", "reason": LIMITED.reason}
+    assert claude["next_try_at"] == backend.requests["claude"][-1] + 3 + 300
+
+
+def test_the_answer_has_no_pace_after_the_reset(backend, ask):
+    backend.results["claude"] = [at(42.0, 10080, 600)]
+    backend.run(1)
+    assert "pace" in week(ask()["claude"])
+    backend.now = START + 600
+    assert "pace" not in week(ask()["claude"])
+
+
+def test_the_answer_before_the_first_reading_is_empty(ask):
+    assert ask() == {"claude": {}, "codex": {}}
+
+
+def test_the_program_answers_and_stops_while_a_connection_is_open(backend, monkeypatch):
+    (backend.folder / "checks.json").write_text("")
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    monkeypatch.setenv("PORT", str(port))
+
+    def answer():
+        for _ in range(100):
+            try:
+                with urlopen(f"http://127.0.0.1:{port}/usage", timeout=10) as answer:
+                    return json.load(answer)
+            except URLError:
+                time.sleep(0.1)
+
+    folder = Path(service.__file__).parents[1]
+    with subprocess.Popen([sys.executable, "-m", "tokenusage.service"], cwd=folder) as program:
+        try:
+            assert answer() == {"claude": {}, "codex": {}}
+            with socket.create_connection(("127.0.0.1", port)):
+                program.terminate()
+                assert program.wait(10) == 0
+        finally:
+            program.kill()
 
 
 def test_a_slow_send_shortens_the_next_alert_and_drops_an_ended_one(backend):

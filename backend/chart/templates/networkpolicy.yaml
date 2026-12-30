@@ -1,0 +1,10 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: token-usage
+spec:
+  podSelector:
+    matchLabels:
+      app: token-usage
+  policyTypes:
+    - Ingress

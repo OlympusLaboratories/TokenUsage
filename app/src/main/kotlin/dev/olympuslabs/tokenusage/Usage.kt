@@ -21,6 +21,7 @@ private const val DAY = 24 * HOUR
 private const val OLD_AFTER = 12 * MINUTE
 private const val SHOWN_STEP = 5 * MINUTE
 private const val FIVE_HOURS = 5
+private const val RECENT_PART = 7
 private const val END_OF_YEAR_9999 = 253_402_300_799
 
 data class Point(val x: Float, val y: Float)
@@ -29,7 +30,17 @@ data class Day(val name: String, val midnight: Float, val noon: Float)
 
 data class History(val start: Long, val step: Long, val percents: List<Float?>, val fiveHour: List<History> = emptyList())
 
-data class Limit(val windowMinutes: Int, val percent: Int, val resetsAt: Long?, val history: History? = null)
+data class RecentPace(val percentPerDay: Int, val covers: Long, val percentAtReset: Int)
+
+data class Pace(val evenPercentPerDay: Int, val recent: RecentPace? = null)
+
+data class Limit(
+    val windowMinutes: Int,
+    val percent: Int,
+    val resetsAt: Long?,
+    val history: History? = null,
+    val pace: Pace? = null,
+)
 
 data class Failure(val kind: String, val reason: String)
 
@@ -119,15 +130,33 @@ private fun JSONObject.amount(name: String) = optJSONObject(name)?.let {
 
 private fun JSONObject.finite(name: String) = finite(name, getDouble(name))
 
+private fun JSONObject.rounded(name: String) = Math.round(finite(name)).toInt()
+
 private fun finite(name: String, value: Double) = value.also {
     if (!it.isFinite()) throw JSONException("The $name is not a finite number")
 }
 
-fun limit(json: JSONObject, refuseUnreadable: Boolean = false) = Limit(
-    json.getInt("window_minutes"),
-    percent(json.finite("percent")),
-    json.time("resets_at"),
-    orNull(refuseUnreadable) { json.optJSONObject("history")?.takeIf { json.getInt("window_minutes") == WEEK_MINUTES }?.let(::history) },
+fun limit(json: JSONObject, refuseUnreadable: Boolean = false): Limit {
+    val windowMinutes = json.getInt("window_minutes")
+    val week = json.takeIf { windowMinutes == WEEK_MINUTES }
+    return Limit(
+        windowMinutes,
+        percent(json.finite("percent")),
+        json.time("resets_at"),
+        orNull(refuseUnreadable) { week?.optJSONObject("history")?.let(::history) },
+        orNull(refuseUnreadable) { week?.optJSONObject("pace")?.let(::pace) },
+    )
+}
+
+private fun pace(json: JSONObject) = Pace(
+    json.getJSONObject("even").rounded("percent_per_day"),
+    json.optJSONObject("recent")?.let {
+        RecentPace(
+            it.rounded("percent_per_day"),
+            it.within("covers_minutes", 0L..WEEK_MINUTES) * MINUTE,
+            it.rounded("percent_at_reset"),
+        )
+    },
 )
 
 private fun history(json: JSONObject): History {
@@ -214,6 +243,17 @@ fun lines(history: History, windowMinutes: Int, graphStart: Long = history.start
         }
     }
     return lines.filter { it.isNotEmpty() }
+}
+
+fun paceAt(now: Long, limit: Limit) = limit.pace?.takeIf { limit.resetsAt != null && now < limit.resetsAt }
+
+fun coversAll(recent: RecentPace, windowMinutes: Int) = recent.covers * RECENT_PART >= windowMinutes * MINUTE
+
+fun forecast(limit: Limit, now: Long): List<Point> {
+    val recent = paceAt(now, limit)?.recent?.takeIf { coversAll(it, limit.windowMinutes) }
+    val newest = limit.history?.let { lines(it, limit.windowMinutes) }?.lastOrNull()?.last()?.takeIf { it.x < 1 }
+    if (recent == null || newest == null) return emptyList()
+    return listOf(newest, Point(1f, recent.percentAtReset / 100f))
 }
 
 private fun endOf(fiveHour: History) = fiveHour.start + FIVE_HOURS * HOUR

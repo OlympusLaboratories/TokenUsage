@@ -29,7 +29,7 @@ Use the [HTTP v1 API](https://firebase.google.com/docs/reference/fcm/rest/v1/pro
 - **Never add `notification`.** With it, Android shows the message itself while the app is closed, and the widget gets nothing.
 - **`usage`** has normal priority and the collapse key `usage`, so a new reading replaces an undelivered one.
 - **`alert`** has high priority and no collapse key, so a reading never replaces it. Send it as a separate message. Set its `ttl` to the time until `resets_at`, such as `"7200s"`, so a phone that was off until after the reset does not show it. Without `resets_at`, set it to the length of the window, `window_minutes`, in seconds.
-- **The limit is 4,096 bytes** for all of `data`. A healthy message of the backend with a full 7-day graph is about 1,800 bytes when one provider has a 5-hour limit, and about 2,600 when both have one. The largest one, with credits, failures and 100% in every hour of both providers, is about 4,060. The backend writes the JSON without spaces, because with them that message would be about 4,760 bytes.
+- **The limit is 4,096 bytes** for all of `data`. A healthy message of the backend with a full 7-day graph is about 2,250 bytes when one provider has a 5-hour limit, and about 3,200 when both have one. The largest one, with credits, failures and 100% in every hour of both providers, would be about 4,880. So the backend leaves out the [pace](#pace) of the 5-hour limits when a message is too large, and then the pace of the 7-day limits. Without any pace, the largest message is about 4,060 bytes. The backend writes the JSON without spaces, because with them that message would be about 4,760 bytes.
 
 ## Rules for every value
 
@@ -203,7 +203,17 @@ The pace of one limit, in percent per day:
 | `percent_at_reset` | The percent at the reset if this pace continues. It can be more than 100. |
 | `runs_out_at` | When the limit reaches 100% at this pace. Left out when that is after the reset. |
 
-Leave out `recent` and `average` for a window that is not in use.
+`even` is required. Leave out `recent` and `average` for a window that is not in use, and `recent` while the window has only one reading.
+
+The backend calculates the pace at the time of the reading, so a failed check does not change it. A fall in the percent changes the pace only when the next reading confirms it. Then `recent` starts again at the fall, and `covers_minutes` is shorter.
+
+Leave out the whole `pace` in these cases:
+
+- The limit has no `resets_at`, or that time has passed.
+- The start of the window moved by more than 2 hours, and no second reading has confirmed the new reset time.
+- The message is [too large](#send-a-message).
+
+The app uses only the `pace` of the 7-day limit. Below the graph it shows `percent_per_day` of `recent` and `even`. When `recent` covers a full 24 hours, the graph also has a dotted line from the newest point to `percent_at_reset`. After `resets_at`, the app shows none of these. It cannot read a message where one of these numbers is missing from `recent` or `even`, or where `covers_minutes` is not from 0 to 10080.
 
 ### History
 
