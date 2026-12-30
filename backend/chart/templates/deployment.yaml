@@ -30,6 +30,8 @@ spec:
       containers:
         - name: service
           image: {{ required "image is not set" .Values.image }}
+          ports:
+            - containerPort: 8080
           env:
             - name: FIREBASE_KEY_FILE
               value: /secrets/key.json

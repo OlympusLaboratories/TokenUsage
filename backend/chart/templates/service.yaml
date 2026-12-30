@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: token-usage
+spec:
+  selector:
+    app: token-usage
+  ports:
+    - port: 8080
+      targetPort: 8080
