@@ -145,13 +145,15 @@ The service keeps one point for every 2 hours of the current 7-day window, and s
 
 The service keeps the newest 35 windows of the 5-hour limit, which is a full week. It sends the windows of the
 current week as [`five_hour`](../docs/push-message.md#history), inside the history of the 7-day limit. Without
-that history, the message has no 5-hour windows.
+that history, or when the last good reading has no 5-hour limit, the message has no 5-hour windows.
 
 - **A window begins 5 hours before its reset time.** For each of its 5 hours, the service keeps the highest
   percent, as a whole number.
 - **Another reset time starts a new window**, when it differs by more than 10 minutes.
 - **A reading of 0%, without a reset time or without the limit adds nothing.** So one wrong reading of 0% does
-  not look like a reset, and a provider without a 5-hour limit has no windows.
+  not look like a reset, and a provider that never had a 5-hour limit has no windows.
+- **When the limit goes away**, for example after a change of plan, the service keeps the stored windows. If the
+  limit comes back in the same week, the message has them again.
 
 ### The readings and the pace
 

@@ -117,7 +117,8 @@ def with_history(usage, history, windows=()):
             each if each is None or each % 1 else int(each) for each in history["percents"]
         ],
     }
-    if five_hour := five_hour_fields(history["start"], windows):
+    has_five_hour = any(each["window_minutes"] == FIVE_HOURS // 60 for each in usage["limits"])
+    if has_five_hour and (five_hour := five_hour_fields(history["start"], windows)):
         fields["five_hour"] = five_hour
     limits = [each | {"history": fields} if each is limit else each for each in usage["limits"]]
     return usage | {"limits": limits}
