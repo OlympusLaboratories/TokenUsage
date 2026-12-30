@@ -151,7 +151,7 @@ Only an admin of the repository can push a version tag. The release signs all th
 
 [`release-android.yml`](.github/workflows/release-android.yml) then builds a signed APK and publishes it in a GitHub release. The tag must be `v` and three numbers. The first must be below 10000, and the last two must be below 100. Make each version higher than the last one, because Android refuses to install a lower version over a higher one.
 
-You cannot replace the APK of a published version. You also cannot use its version number again, even if you delete the release. To correct a mistake, release a higher version. This starts with the first version that you publish after you [make releases immutable](#make-releases-immutable).
+You cannot replace the APK of a published version. You also cannot use its version number again, even if you delete the release. To correct a mistake, release a higher version. This needs the [immutable releases setting](#make-releases-immutable).
 
 ### Limit who can use the signing key
 
@@ -171,14 +171,14 @@ Never store the signing key as a repository secret. A workflow on any branch can
    gh api repos/OlympusLaboratories/TokenUsage/environments/release/deployment-branch-policies -f 'name=v*' -f type=tag
    ```
 
-3. Let only an admin make, move or delete a version tag. Role 5 is the admin role.
+3. Let only an admin make, move or delete a tag. The rule covers all tags, because a release on any tag can become the latest release. Role 5 is the admin role.
 
    ```sh
    gh api repos/OlympusLaboratories/TokenUsage/rulesets --input - <<< '{
-     "name": "Version tags",
+     "name": "All tags",
      "target": "tag",
      "enforcement": "active",
-     "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+     "conditions": {"ref_name": {"include": ["~ALL"], "exclude": []}},
      "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
      "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
    }'
@@ -186,7 +186,7 @@ Never store the signing key as a repository secret. A workflow on any branch can
 
 ### Make releases immutable
 
-Do this one time. You must be an admin of the repository. This setting is only in GitHub, not in a file of this repository. It protects only the versions that you publish after you turn it on.
+Do this one time. You must be an admin of the repository. This setting is only in GitHub, not in a file of this repository. It protects only the versions that you publish after you turn it on. The older versions, v0.1.0 to v0.9.0, were locked separately.
 
 1. Turn on the setting.
 
