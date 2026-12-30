@@ -1,6 +1,7 @@
 from functools import partial
 
 import requests
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.service_account import Credentials
 
@@ -14,7 +15,10 @@ ANSWER_SECONDS = 20
 def send(key_file, push_id, data, android):
     credentials = Credentials.from_service_account_file(key_file, scopes=SCOPES)
     with deadline(ANSWER_SECONDS):
-        credentials.refresh(partial(Request(), timeout=ANSWER_SECONDS))
+        try:
+            credentials.refresh(partial(Request(), timeout=ANSWER_SECONDS))
+        except ArithmeticError, TypeError, ValueError:
+            raise RefreshError("Google sent a sign-in answer that cannot be read") from None
         answer = requests.post(
             f"{API}/projects/{credentials.project_id}/messages:send",
             headers={"Authorization": f"Bearer {credentials.token}"},
