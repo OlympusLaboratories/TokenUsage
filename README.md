@@ -62,12 +62,14 @@ When a tall widget has no space for every line, it also shows Claude beside Code
 
 ### Use the app
 
-- **The graph** shows the use of both limits in this week:
+- **The graph** shows the use of both limits in this week, and where the 7-day limit is heading:
   - The thick line is the 7-day limit, with one point for every 2 hours.
   - The thin line is the 5-hour limit, with one point for every hour. It rises from 0% and drops back to 0% at each reset. A provider without a 5-hour limit has no thin line.
   - The dashed line is even use of the 7-day limit, which reaches 100% at the reset.
+  - The dotted line shows where the 7-day limit is at the reset if the pace of the last 24 hours continues. It stops at the top of the graph when that is more than 100%. It is not there in the first 24 hours of a week, or while the backend has less than 24 hours of readings.
 
   A line has a gap when the backend had no reading. The thin line also stops while no 5-hour window is open.
+- **Below the graph** are two paces of the 7-day limit, in percent per day: the recent pace, and the pace that uses exactly the rest by the reset. While the recent pace covers less than 24 hours, the app says how much. The recent pace can be off by about 1% a day, because the providers send whole percents.
 - **Theme**, under **Settings**, is **Match device**, **Light** or **Dark**. It changes the app and the widget.
 - **A notice at the top** shows when GitHub has a newer version. **Download** opens the [latest release](https://github.com/OlympusLaboratories/TokenUsage/releases/latest). The app looks for a new version each time it opens.
 
