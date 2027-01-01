@@ -21,6 +21,7 @@ The same command runs on every pull request and every push to `main` that change
 1. On the phone, open the [latest release](https://github.com/OlympusLaboratories/TokenUsage/releases/latest). You need no GitHub login.
 2. Download `app-release.apk` and open it.
 3. If Android asks, allow the browser to install apps.
+4. Open the app and scroll to the end of the page. The last line must show the version of the release. If it does not, you opened an older `app-release.apk`: delete it and download the file again.
 
 A newer version installs over the old one. If the phone has a debug build, uninstall it first, because its signature is different.
 
@@ -72,6 +73,7 @@ When a tall widget has no space for every line, it also shows Claude beside Code
 - **Below the graph** are two paces of the 7-day limit, in percent per day: the recent pace, and the pace that uses exactly the rest by the reset. While the recent pace covers less than 24 hours, the app says how much. The recent pace can be off by about 1% a day, because the providers send whole percents.
 - **Theme**, under **Settings**, is **Match device**, **Light** or **Dark**. It changes the app and the widget.
 - **A notice at the top** shows when GitHub has a newer version. **Download** opens the [latest release](https://github.com/OlympusLaboratories/TokenUsage/releases/latest). The app looks for a new version each time it opens.
+- **The last line of the page**, under **Settings**, is the version of the app.
 
 ### Get an alert at 90%
 

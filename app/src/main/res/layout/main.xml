@@ -104,5 +104,10 @@
                 android:layout_marginTop="12dp"
                 android:text="@string/push_id_copy" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/version"
+            style="@style/Note"
+            android:layout_marginTop="16dp" />
     </LinearLayout>
 </ScrollView>
