@@ -47,6 +47,7 @@ class MainActivity : Activity() {
             check(THEME_BUTTONS.getValue(theme()))
             setOnCheckedChangeListener { _, button -> choose(THEME_BUTTONS.entries.first { it.value == button }.key) }
         }
+        findViewById<TextView>(R.id.version).text = getString(R.string.version, BuildConfig.VERSION_NAME)
         thread { newerVersion(newestReleasePage(), BuildConfig.VERSION_NAME)?.let { runOnUiThread { showUpdate(it) } } }
         if (FirebaseApp.getApps(this).isNotEmpty()) {
             FirebaseMessaging.getInstance().register()
